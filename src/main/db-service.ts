@@ -22,6 +22,7 @@ import type {
 } from '../shared/dictionary-note'
 import type { BuiltInLexiconEntry } from './built-in-lexicon-service'
 import { DidxQueryService } from './didx-query-service'
+import { DictionaryIndexInitializationError } from './dictionary-index-manager'
 import type { DictolDatabase } from './db/drizzle'
 import { getDatabasePath, getDictionaryIndexRoot } from './db/paths'
 import { DictionaryFileRepository } from './db/repository/dictionary-file-repository'
@@ -149,10 +150,19 @@ export type DictionaryGroupSummary = {
   dictionaryIds: string[]
 }
 
+export type UnavailableDictionaryInfo = {
+  dictionaryId: number
+  dictionaryName: string
+}
+
 export type DictionaryIndexProvider = {
   acquireMany(
     dictionaryIds: readonly number[]
   ): Promise<Array<{ dictionaryId: number; index: DidxIndex }>>
+  acquireAvailable(dictionaryIds: readonly number[]): Promise<{
+    available: Array<{ dictionaryId: number; index: DidxIndex }>
+    failed: Array<{ dictionaryId: number; dictionaryName: string; error: unknown }>
+  }>
 }
 
 export type QueryHistoryItem = {
@@ -886,21 +896,69 @@ export class DBService {
     if (!updated) throw new Error('词典不存在')
   }
 
-  private async listReadyDictionaryIndexes(
-    groupId?: number
-  ): Promise<Array<{ dictionaryId: number; index: DidxIndex }>> {
-    const dictionaries = await this.listSearchableDictionaries()
-    if (groupId === undefined) {
-      return this.dictionaryIndexProvider.acquireMany(dictionaries.map(({ id }) => id))
-    }
-    const memberIds = await this.dictionaryGroupRepo.listSearchableMemberIds(groupId)
-    const dictionariesById = new Map(dictionaries.map((dictionary) => [dictionary.id, dictionary]))
-    return this.dictionaryIndexProvider.acquireMany(
-      memberIds
-        .map((id) => dictionariesById.get(id))
-        .filter((dictionary) => dictionary !== undefined)
-        .map(({ id }) => id)
+  private async acquireScopedSearchDictionaries(
+    groupId?: number,
+    onUnavailable?: (items: UnavailableDictionaryInfo[]) => void
+  ): Promise<{
+    dictionaries: Dictionary[]
+    indexes: Array<{ dictionaryId: number; index: DidxIndex }>
+  }> {
+    const enabledRows = (await this.listReadyDictionaryRowsWithIndexStatus()).filter(
+      ({ dictionary: readyDictionary }) => readyDictionary.enabled
     )
+    const rowsById = new Map(enabledRows.map((row) => [row.dictionary.id, row]))
+    const scopedRows =
+      groupId === undefined
+        ? enabledRows
+        : (await this.dictionaryGroupRepo.listEnabledMemberIds(groupId))
+            .map((id) => rowsById.get(id))
+            .filter((row): row is (typeof enabledRows)[number] => row !== undefined)
+
+    const readyDictionaries: Dictionary[] = []
+    const unavailableMap = new Map<number, UnavailableDictionaryInfo>()
+    for (const row of scopedRows) {
+      if (row.indexStatus === 'ready') {
+        readyDictionaries.push(row.dictionary)
+      } else {
+        unavailableMap.set(row.dictionary.id, {
+          dictionaryId: row.dictionary.id,
+          dictionaryName: row.dictionary.name
+        })
+      }
+    }
+
+    const { available, failed } = await this.dictionaryIndexProvider.acquireAvailable(
+      readyDictionaries.map(({ id }) => id)
+    )
+    for (const item of failed) {
+      console.warn('[DictionaryIndex] skipping unavailable dictionary during search', {
+        dictionaryId: item.dictionaryId,
+        dictionaryName: item.dictionaryName,
+        error: item.error
+      })
+      unavailableMap.set(item.dictionaryId, {
+        dictionaryId: item.dictionaryId,
+        dictionaryName: item.dictionaryName
+      })
+    }
+
+    const unavailable = [...unavailableMap.values()]
+    if (unavailable.length > 0) onUnavailable?.(unavailable)
+
+    if (available.length === 0 && unavailable.length > 0) {
+      const firstError = failed[0]?.error
+      if (firstError instanceof DictionaryIndexInitializationError) throw firstError
+      throw new DictionaryIndexInitializationError(
+        unavailable[0].dictionaryName,
+        firstError ?? new Error('词典索引不可用')
+      )
+    }
+
+    const availableIds = new Set(available.map(({ dictionaryId }) => dictionaryId))
+    return {
+      dictionaries: readyDictionaries.filter(({ id }) => availableIds.has(id)),
+      indexes: available
+    }
   }
 
   async importDictionaryFromFile(
@@ -909,7 +967,11 @@ export class DBService {
     copyFiles = true,
     onReady?: (name: string, indexElapsedMs: number) => void
   ): Promise<ImportedDictionary> {
-    const { imported, workerRequest } = await this.prepareDictionaryImport(mdxPath, sourceFiles, copyFiles)
+    const { imported, workerRequest } = await this.prepareDictionaryImport(
+      mdxPath,
+      sourceFiles,
+      copyFiles
+    )
     this.enqueueDictionaryImport({ request: workerRequest, onReady })
     return imported
   }
@@ -1141,13 +1203,15 @@ export class DBService {
   async searchDictionaryEntries(
     prefix: string,
     limit = 50,
-    groupId?: number
+    groupId?: number,
+    onUnavailable?: (items: UnavailableDictionaryInfo[]) => void
   ): Promise<DictionarySearchResult[]> {
     const query = prefix.trim()
     if (!query) return []
 
-    const dictionaries = await this.listReadyDictionaryIndexes(groupId)
-    const service = new DidxQueryService(dictionaries, { getBaseForms: () => [] }, 8)
+    const { indexes } = await this.acquireScopedSearchDictionaries(groupId, onUnavailable)
+    if (indexes.length === 0) return []
+    const service = new DidxQueryService(indexes, { getBaseForms: () => [] }, 8)
     return service.candidate(query, limit).then((matches) =>
       matches.map((match) => ({
         word: match.keyText,
@@ -1159,28 +1223,16 @@ export class DBService {
 
   async lookupDictionaryEntryGroup(
     term: string,
-    groupId?: number
+    groupId?: number,
+    onUnavailable?: (items: UnavailableDictionaryInfo[]) => void
   ): Promise<DictionaryEntryGroup | null> {
     const query = term.trim()
     if (!query) return null
 
-    const dictionaries = await this.listSearchableDictionaries()
-    const memberIds =
-      groupId === undefined
-        ? undefined
-        : await this.dictionaryGroupRepo.listSearchableMemberIds(groupId)
-    const dictionariesById = new Map(dictionaries.map((dictionary) => [dictionary.id, dictionary]))
-    const scopedDictionaries =
-      memberIds === undefined
-        ? dictionaries
-        : memberIds
-            .map((id) => dictionariesById.get(id))
-            .filter((dictionary) => dictionary !== undefined)
-    const service = new DidxQueryService(
-      await this.dictionaryIndexProvider.acquireMany(scopedDictionaries.map(({ id }) => id)),
-      { getBaseForms: () => [] },
-      8
-    )
+    const { dictionaries: scopedDictionaries, indexes } =
+      await this.acquireScopedSearchDictionaries(groupId, onUnavailable)
+    if (indexes.length === 0) return null
+    const service = new DidxQueryService(indexes, { getBaseForms: () => [] }, 8)
     const exact = await service.exact(query)
     if (exact.length === 0) return null
 
@@ -1210,7 +1262,9 @@ export class DBService {
     const target = await this.dictionaryRepo.findById(numericDictionaryId)
     if (!target || target.status !== 'ready') return null
 
-    const [dictionaryIndex] = await this.dictionaryIndexProvider.acquireMany([numericDictionaryId])
+    const { available } = await this.dictionaryIndexProvider.acquireAvailable([numericDictionaryId])
+    const dictionaryIndex = available[0]
+    if (!dictionaryIndex) return null
     const [match] = await dictionaryIndex.index.exact(query)
     return match
       ? {
@@ -1232,16 +1286,6 @@ export class DBService {
       .leftJoin(dictionaryIndex, eq(dictionaryIndex.dictionaryId, dictionary.id))
       .where(eq(dictionary.status, 'ready'))
       .orderBy(asc(dictionary.sortOrder), asc(dictionary.id))
-  }
-
-  private async listSearchableDictionaries(): Promise<Dictionary[]> {
-    const rows = await this.listReadyDictionaryRowsWithIndexStatus()
-    if (rows.some(({ indexStatus }) => indexStatus !== 'ready')) {
-      throw new Error('词典索引需要升级，请先完成重新索引。')
-    }
-    return rows
-      .map(({ dictionary: readyDictionary }) => readyDictionary)
-      .filter(({ enabled }) => enabled)
   }
 
   async listDictionaryResourceFiles(dictionaryId: number): Promise<

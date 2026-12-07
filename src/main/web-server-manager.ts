@@ -129,7 +129,26 @@ export class WebServerManager {
 
   async releaseDictionary(dictionaryId: number): Promise<void> {
     if (!this.running || !this.worker) return
+    await this.sendDictionaryCommand('release-dictionary', dictionaryId)
+    this.markNeedsRestart()
+  }
+
+  async suspendDictionary(dictionaryId: number): Promise<void> {
+    if (!this.running || !this.worker) return
+    await this.sendDictionaryCommand('suspend-dictionary', dictionaryId)
+  }
+
+  async resumeDictionary(dictionaryId: number): Promise<void> {
+    if (!this.running || !this.worker) return
+    await this.sendDictionaryCommand('resume-dictionary', dictionaryId)
+  }
+
+  private async sendDictionaryCommand(
+    type: 'release-dictionary' | 'suspend-dictionary' | 'resume-dictionary',
+    dictionaryId: number
+  ): Promise<void> {
     const worker = this.worker
+    if (!this.running || !worker) return
     const requestId = randomUUID()
     await new Promise<void>((resolveAck) => {
       const timer = setTimeout(() => {
@@ -145,7 +164,7 @@ export class WebServerManager {
 
       try {
         worker.postMessage({
-          type: 'release-dictionary',
+          type,
           requestId,
           dictionaryId
         } satisfies WebServerWorkerCommand)
@@ -155,7 +174,6 @@ export class WebServerManager {
         resolveAck()
       }
     })
-    this.markNeedsRestart()
   }
 
   dispose(): void {

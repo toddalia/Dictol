@@ -7,9 +7,12 @@ use memmap2::Mmap;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use xxhash_rust::xxh64::xxh64;
+
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 const MAGIC: [u8; 8] = *b"DIDX\x01\0\0\0";
 const HEADER_SIZE: usize = 96;
@@ -251,22 +254,16 @@ impl<'a> BlockWriter<'a> {
     }
 }
 impl DidxIndex {
-    /// Build a headword index and atomically publish it. A concurrent writer to
-    /// the same destination fails without deleting the other writer's temp file.
+    /// Build a headword index and atomically publish it using a unique temporary
+    /// file so stale `.tmp` files from earlier crashes never block future builds
+    /// and other writers' temporary files are never removed.
     pub fn build(source: &impl IndexSource, output_path: impl AsRef<Path>) -> Result<BuildResult> {
         let output_path = output_path.as_ref();
         let fingerprint = source.fingerprint()?;
-        let mut temporary_name = output_path.as_os_str().to_os_string();
-        temporary_name.push(".tmp");
-        let temporary_path = PathBuf::from(temporary_name);
         if let Some(parent) = output_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
         }
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary_path)
-            .map_err(|e| Error::io(&temporary_path, e))?;
+        let (temporary_path, file) = create_unique_temporary_file(output_path)?;
         // Only remove a temp file this invocation successfully created.
         let result = (|| {
             let mut file = BufWriter::new(file);
@@ -1145,6 +1142,31 @@ fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
 fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
     bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
+fn create_unique_temporary_file(output_path: &Path) -> Result<(PathBuf, File)> {
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut temporary_name = output_path.as_os_str().to_os_string();
+        temporary_name.push(format!(".{pid}-{sequence}.tmp"));
+        let temporary_path = PathBuf::from(temporary_name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+        {
+            Ok(file) => return Ok((temporary_path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(Error::io(&temporary_path, error)),
+        }
+    }
+    Err(Error::io(
+        output_path,
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "failed to allocate unique DIDX temporary file",
+        ),
+    ))
+}
 #[cfg(not(windows))]
 fn replace_index_file(temporary_path: &Path, output_path: &Path) -> Result<()> {
     fs::rename(temporary_path, output_path).map_err(|e| Error::io(output_path, e))
@@ -1259,8 +1281,8 @@ mod tests {
         assert_eq!(fs::read(&output).unwrap(), before);
         let tmp = dir.path().join("index.didx.tmp");
         fs::write(&tmp, b"other writer").unwrap();
-        assert!(DidxIndex::build_from_mdx(&mdx, &output).is_err());
-        assert_eq!(fs::read(tmp).unwrap(), b"other writer");
+        DidxIndex::build_from_mdx(&mdx, &output).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), b"other writer");
         assert_eq!(fs::read(&output).unwrap(), before);
         assert!(DidxIndex::build_from_mdx(&mdx, &source).is_err());
     }

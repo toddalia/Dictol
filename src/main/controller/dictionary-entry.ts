@@ -34,7 +34,9 @@ export class DictionaryEntryController extends BaseController {
     limit?: number,
     groupId?: string | null
   ): Promise<DictionarySearchResult[]> => {
-    return this.db.searchDictionaryEntries(prefix, limit, parseGroupId(groupId))
+    return this.db.searchDictionaryEntries(prefix, limit, parseGroupId(groupId), (unavailable) => {
+      this.runtime.notifyUnavailableDictionaries(unavailable)
+    })
   }
 
   lookup = async (
@@ -43,8 +45,16 @@ export class DictionaryEntryController extends BaseController {
     groupId?: string | null
   ): Promise<DictionaryEntryGroup | null> => {
     const startedAt = performance.now()
+    let notifiedUnavailable = false
     try {
-      const group = await this.db.lookupDictionaryEntryGroup(term, parseGroupId(groupId))
+      const group = await this.db.lookupDictionaryEntryGroup(
+        term,
+        parseGroupId(groupId),
+        (unavailable) => {
+          notifiedUnavailable = true
+          this.runtime.notifyUnavailableDictionaries(unavailable)
+        }
+      )
       console.debug('[DictionaryLookup] main window', {
         term,
         takeMs: performance.now() - startedAt,
@@ -58,7 +68,7 @@ export class DictionaryEntryController extends BaseController {
         matched: false,
         failed: true
       })
-      if (error instanceof DictionaryIndexInitializationError) {
+      if (!notifiedUnavailable && error instanceof DictionaryIndexInitializationError) {
         this.runtime.mainWindow?.webContents.send('notification:toast', {
           type: 'error',
           message: error.message

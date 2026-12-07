@@ -590,6 +590,51 @@ test('Hono web app reads SQLite readonly, live-updates groups, enforces startup 
     assert.equal(assetResp.status, 200)
     assert.match(assetResp.headers.get('cache-control') ?? '', /immutable/)
 
+    // 5.5 suspendDictionary closes handles temporarily and resumeDictionary reloads without restart
+    const openedIndexesBeforeSuspend = globalThis.__webServerNativeMock.openedIndexes.filter(
+      (idx) => idx.mdxPath === mdx1
+    ).length
+    const openedMdxBeforeSuspend = globalThis.__webServerNativeMock.openedMdx.filter(
+      (m) => m.filePath === mdx1
+    ).length
+    await handle.suspendDictionary(1)
+    assert.ok(
+      globalThis.__webServerNativeMock.openedIndexes.some(
+        (idx) => idx.mdxPath === mdx1 && idx.closed
+      )
+    )
+    assert.ok(
+      globalThis.__webServerNativeMock.openedMdx.some((m) => m.filePath === mdx1 && m.closed)
+    )
+    const whileSuspended = await (
+      await handle.app.request('/api/lookup?term=ephemeral', { headers: { cookie: cookiePair } })
+    ).json()
+    assert.deepEqual(
+      whileSuspended.entry.dictionaries.map((d) => d.dictionaryId),
+      ['2']
+    )
+
+    await handle.resumeDictionary(1)
+    const afterResume = await (
+      await handle.app.request('/api/lookup?term=ephemeral', { headers: { cookie: cookiePair } })
+    ).json()
+    assert.deepEqual(
+      afterResume.entry.dictionaries.map((d) => d.dictionaryId),
+      ['1', '2']
+    )
+    assert.ok(
+      globalThis.__webServerNativeMock.openedIndexes.filter((idx) => idx.mdxPath === mdx1).length >
+        openedIndexesBeforeSuspend
+    )
+    const aggAfterResume = await handle.app.request('/api/aggregate?term=ephemeral', {
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(aggAfterResume.status, 200)
+    assert.ok(
+      globalThis.__webServerNativeMock.openedMdx.filter((m) => m.filePath === mdx1).length >
+        openedMdxBeforeSuspend
+    )
+
     // 6. releaseDictionary closes handles and excludes dictionary from active scope
     await handle.releaseDictionary(1)
     assert.ok(

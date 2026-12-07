@@ -50,7 +50,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
   const searchDisabled =
     areDictionariesLoading ||
     !readyDictionaries?.length ||
-    readyDictionaries.some(({ indexStatus }) => indexStatus !== 'ready')
+    readyDictionaries.every(({ indexStatus }) => indexStatus !== 'ready')
 
   useEffect(() => {
     if (term !== undefined) setQuery(term)

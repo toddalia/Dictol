@@ -8,6 +8,7 @@ import { performance } from 'node:perf_hooks'
 import type { DictionaryImportSourceFile } from '../shared/dictionary-import'
 import type { DictolDatabase } from './db/drizzle'
 import { dictionary, dictionaryFile, dictionaryIndex } from './db/schema'
+import { hashFile } from './lib/file-hash'
 
 const DIDX_COMPARISON_VERSION = 1
 const DIDX_FORMAT_VERSION = 3
@@ -109,66 +110,136 @@ export class DidxImportService {
   async rebuild(dictionaryId: number): Promise<void> {
     const orm = this.orm
     const [existingDictionary] = await orm
-      .select({ id: dictionary.id, uuid: dictionary.uuid })
+      .select({ id: dictionary.id, uuid: dictionary.uuid, status: dictionary.status })
       .from(dictionary)
       .where(eq(dictionary.id, dictionaryId))
       .limit(1)
     if (!existingDictionary) throw new Error(`未找到词典：${dictionaryId}`)
 
-    await orm
-      .insert(dictionaryIndex)
-      .values({
-        dictionaryId,
-        formatVersion: DIDX_FORMAT_VERSION,
-        normalizationVersion: DIDX_NORMALIZATION_VERSION,
-        comparisonVersion: DIDX_COMPARISON_VERSION,
-        status: 'needs_reindex'
-      })
-      .onConflictDoNothing({ target: dictionaryIndex.dictionaryId })
+    const sourceFiles = await this.loadSourceFiles(orm, dictionaryId)
+    const mdxFile = getMdxFile(sourceFiles)
+    const indexPath = getDictionaryIndexPath(this.indexRoot, existingDictionary.uuid)
+
+    // 前置校验 MDX 源文件存在且可读取，失败时不破坏现有索引与数据库状态。
+    let mdx: Mdx | undefined
+    try {
+      const mdxStats = await stat(mdxFile.filePath, { bigint: true })
+      if (!mdxStats.isFile()) throw new Error(`词典 MDX 文件不存在：${mdxFile.filePath}`)
+      mdx = Mdx.open(mdxFile.filePath)
+    } catch (error) {
+      mdx?.close()
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error(`词典 MDX 文件不存在：${mdxFile.filePath}`)
+      }
+      throw error
+    }
 
     try {
-      const sourceFiles = await this.loadSourceFiles(orm, dictionaryId)
-      const mdxPath = getMdxPath(sourceFiles)
-      const indexPath = getDictionaryIndexPath(this.indexRoot, existingDictionary.uuid)
+      await orm
+        .insert(dictionaryIndex)
+        .values({
+          dictionaryId,
+          formatVersion: DIDX_FORMAT_VERSION,
+          normalizationVersion: DIDX_NORMALIZATION_VERSION,
+          comparisonVersion: DIDX_COMPARISON_VERSION,
+          status: 'needs_reindex'
+        })
+        .onConflictDoNothing({ target: dictionaryIndex.dictionaryId })
 
-      const updatedAt = new Date().toISOString()
+      const buildingAt = new Date().toISOString()
       await orm
         .update(dictionaryIndex)
-        .set({ status: 'building', updatedAt })
+        .set({ status: 'building', updatedAt: buildingAt })
         .where(eq(dictionaryIndex.dictionaryId, dictionaryId))
 
-      let mdx: Mdx | undefined
-      try {
-        mdx = Mdx.open(mdxPath)
-        const indexStartedAt = performance.now()
-        // Rust fully validates the temporary file before publishing it.
-        const build = await mdx.buildIndex(indexPath)
-        const indexElapsedMs = performance.now() - indexStartedAt
-        console.info('[DIDX] index rebuilt', {
-          dictionaryId,
-          entryCount: build.entryCount.toString(),
-          indexElapsedMs: Number(indexElapsedMs.toFixed(2))
-        })
-        const latestFingerprint = createSourceFingerprint(await statSourceFiles(sourceFiles))
-        const builtAt = new Date().toISOString()
-        await orm
-          .update(dictionaryIndex)
+      const indexStartedAt = performance.now()
+      // Rust fully validates the temporary file before publishing it.
+      const build = await mdx.buildIndex(indexPath)
+      const indexElapsedMs = performance.now() - indexStartedAt
+      console.info('[DIDX] index rebuilt', {
+        dictionaryId,
+        entryCount: build.entryCount.toString(),
+        indexElapsedMs: Number(indexElapsedMs.toFixed(2))
+      })
+
+      const metadata = mdx.metadata
+      const latestMdxStats = await stat(mdxFile.filePath, { bigint: true })
+      const mdxChecksum = await hashFile(mdxFile.filePath)
+      const fileUpdates: Array<{
+        id: number
+        fileSize: number
+        lastModified: number
+        checksum: string
+        formatVersion?: string
+        isEncrypted?: boolean
+      }> = [
+        {
+          id: mdxFile.id,
+          fileSize: toSafeNumber(latestMdxStats.size, 'file size'),
+          lastModified: toSafeNumber(latestMdxStats.mtimeMs, 'last modified'),
+          checksum: mdxChecksum,
+          formatVersion: String(metadata.engineVersion),
+          isEncrypted: metadata.encrypted !== 0
+        }
+      ]
+
+      // 方案 A：仅刷新数据库已登记且磁盘现存的 MDD 校验信息；缺失的 MDD 非致命，记告警后跳过。
+      for (const file of sourceFiles) {
+        if (file.fileType !== 'mdd') continue
+        const mddMetadata = await readOptionalFileMetadata(file.filePath)
+        if (!mddMetadata) {
+          console.warn('[DIDX] skipping missing MDD file during rebuild', {
+            dictionaryId,
+            filePath: file.filePath
+          })
+          continue
+        }
+        fileUpdates.push({ id: file.id, ...mddMetadata })
+      }
+
+      const builtAt = new Date().toISOString()
+      const recordCount = toSafeNumber(build.entryCount, 'record count')
+      orm.transaction((tx) => {
+        tx.update(dictionaryIndex)
           .set({
             status: 'ready',
             formatVersion: build.formatVersion,
             normalizationVersion: build.normalizationVersion,
             comparisonVersion: DIDX_COMPARISON_VERSION,
-            sourceFingerprint: latestFingerprint,
-            entryCount: toSafeNumber(build.entryCount, 'entry count'),
+            sourceFingerprint: mdxChecksum,
+            entryCount: recordCount,
             termCount: toSafeNumber(build.termCount, 'term count'),
             fileSize: toSafeNumber(build.fileSize, 'index file size'),
             builtAt,
             updatedAt: builtAt
           })
           .where(eq(dictionaryIndex.dictionaryId, dictionaryId))
-      } finally {
-        mdx?.close()
-      }
+          .run()
+
+        for (const update of fileUpdates) {
+          tx.update(dictionaryFile)
+            .set({
+              fileSize: update.fileSize,
+              lastModified: update.lastModified,
+              checksum: update.checksum,
+              ...(update.formatVersion !== undefined
+                ? { formatVersion: update.formatVersion, isEncrypted: update.isEncrypted }
+                : {}),
+              updatedAt: builtAt
+            })
+            .where(eq(dictionaryFile.id, update.id))
+            .run()
+        }
+
+        tx.update(dictionary)
+          .set({
+            recordCount,
+            ...(existingDictionary.status === 'error' ? { status: 'ready' as const } : {}),
+            updatedAt: builtAt
+          })
+          .where(eq(dictionary.id, dictionaryId))
+          .run()
+      })
     } catch (error) {
       try {
         await orm
@@ -179,6 +250,8 @@ export class DidxImportService {
         console.warn('Failed to persist DIDX rebuild failure', { dictionaryId, statusError })
       }
       throw error
+    } finally {
+      mdx.close()
     }
   }
 
@@ -209,18 +282,29 @@ export class DidxImportService {
       dictionaryId = dictionaryRow.id
 
       const sourceStats = await Promise.all(
-        sourceFiles.map(async (file) => ({ file, stats: await stat(file.sourcePath) }))
+        sourceFiles.map(async (file) => ({
+          file,
+          stats: await stat(file.sourcePath, { bigint: true }),
+          checksum: await hashFile(file.sourcePath)
+        }))
       )
-      for (const { file, stats } of sourceStats) {
+      let mdxFileId: number | undefined
+      for (const { file, stats, checksum } of sourceStats) {
         const fileType = getDictionaryFileType(file.sourcePath)
         if (!fileType) continue
-        await orm.insert(dictionaryFile).values({
-          dictionaryId,
-          fileName: basename(file.relativePath),
-          filePath: file.sourcePath,
-          fileType,
-          fileSize: toSafeNumber(stats.size, 'file size')
-        })
+        const [inserted] = await orm
+          .insert(dictionaryFile)
+          .values({
+            dictionaryId,
+            fileName: basename(file.relativePath),
+            filePath: file.sourcePath,
+            fileType,
+            fileSize: toSafeNumber(stats.size, 'file size'),
+            lastModified: toSafeNumber(stats.mtimeMs, 'last modified'),
+            checksum
+          })
+          .returning({ id: dictionaryFile.id })
+        if (fileType === 'mdx' && inserted) mdxFileId = inserted.id
       }
 
       const indexPath = getDictionaryIndexPath(this.indexRoot, dictionaryRow.uuid)
@@ -231,7 +315,7 @@ export class DidxImportService {
         formatVersion: 0,
         normalizationVersion: 0,
         comparisonVersion: DIDX_COMPARISON_VERSION,
-        sourceFingerprint: createSourceFingerprint(sourceStats),
+        sourceFingerprint: null,
         status: 'building'
       })
       indexRowCreated = true
@@ -246,10 +330,21 @@ export class DidxImportService {
         entryCount: build.entryCount.toString(),
         indexElapsedMs: Number(indexElapsedMs.toFixed(2))
       })
-      const latestSourceFingerprint = createSourceFingerprint(await statSourceFiles(sourceFiles))
+      const latestSourceFingerprint = await hashFile(mdxSourceFile.sourcePath)
       const builtAt = new Date().toISOString()
 
       orm.transaction((tx) => {
+        if (mdxFileId !== undefined) {
+          tx.update(dictionaryFile)
+            .set({
+              formatVersion: String(metadata.engineVersion),
+              isEncrypted: metadata.encrypted !== 0,
+              updatedAt: builtAt
+            })
+            .where(eq(dictionaryFile.id, mdxFileId))
+            .run()
+        }
+
         tx.update(dictionaryIndex)
           .set({
             status: 'ready',
@@ -313,14 +408,26 @@ export class DidxImportService {
   private async loadSourceFiles(
     orm: DictolDatabase,
     dictionaryId: number
-  ): Promise<DictionaryImportSourceFile[]> {
+  ): Promise<RegisteredDictionaryFile[]> {
     const rows = await orm
-      .select({ sourcePath: dictionaryFile.filePath, relativePath: dictionaryFile.fileName })
+      .select({
+        id: dictionaryFile.id,
+        fileName: dictionaryFile.fileName,
+        filePath: dictionaryFile.filePath,
+        fileType: dictionaryFile.fileType
+      })
       .from(dictionaryFile)
       .where(eq(dictionaryFile.dictionaryId, dictionaryId))
     if (rows.length === 0) throw new Error(`词典没有源文件：${dictionaryId}`)
     return rows
   }
+}
+
+type RegisteredDictionaryFile = {
+  id: number
+  fileName: string
+  filePath: string
+  fileType: 'mdx' | 'mdd'
 }
 
 function normalizeSourceFiles(
@@ -345,35 +452,27 @@ function getDictionaryFileType(filePath: string): 'mdx' | 'mdd' | undefined {
   return extension === '.mdx' ? 'mdx' : extension === '.mdd' ? 'mdd' : undefined
 }
 
-function createSourceFingerprint(
-  sourceStats: Array<{ file: DictionaryImportSourceFile; stats: { size: number; mtimeMs: number } }>
-): string {
-  return JSON.stringify(
-    sourceStats
-      .map(({ file, stats }) => ({
-        path: file.sourcePath,
-        relativePath: file.relativePath,
-        size: stats.size,
-        mtimeMs: stats.mtimeMs
-      }))
-      .sort((left, right) => left.path.localeCompare(right.path))
-  )
+async function readOptionalFileMetadata(
+  filePath: string
+): Promise<{ fileSize: number; lastModified: number; checksum: string } | null> {
+  try {
+    const fileStats = await stat(filePath, { bigint: true })
+    if (!fileStats.isFile()) return null
+    return {
+      fileSize: toSafeNumber(fileStats.size, 'file size'),
+      lastModified: toSafeNumber(fileStats.mtimeMs, 'last modified'),
+      checksum: await hashFile(filePath)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
 }
 
-function statSourceFiles(
-  sourceFiles: readonly DictionaryImportSourceFile[]
-): Promise<Array<{ file: DictionaryImportSourceFile; stats: { size: number; mtimeMs: number } }>> {
-  return Promise.all(
-    sourceFiles.map(async (file) => ({ file, stats: await stat(file.sourcePath) }))
-  )
-}
-
-function getMdxPath(sourceFiles: readonly DictionaryImportSourceFile[]): string {
-  const mdxFiles = sourceFiles.filter(
-    ({ sourcePath }) => extname(sourcePath).toLowerCase() === '.mdx'
-  )
+function getMdxFile(sourceFiles: readonly RegisteredDictionaryFile[]): RegisteredDictionaryFile {
+  const mdxFiles = sourceFiles.filter((file) => file.fileType === 'mdx')
   if (mdxFiles.length !== 1) throw new Error(`DIDX 词典必须有且仅有一个 MDX 源文件`)
-  return mdxFiles[0].sourcePath
+  return mdxFiles[0]
 }
 
 async function openValidatedIndex(indexPath: string, mdxPath: string): Promise<DidxIndex> {
