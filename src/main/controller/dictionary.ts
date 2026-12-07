@@ -22,7 +22,7 @@ import {
   createDictionaryFolderImportPreview,
   resolveDictionaryImportSelection
 } from '../dictionary-import-files'
-import { parseDictionaryEntryUrl } from '../dictionary-entry-url'
+import { parseDictionaryAggregateUrl, parseDictionaryEntryUrl } from '../dictionary-entry-url'
 import { resolveRendererUrl } from '../output-path'
 import { BaseController } from './base-controller'
 
@@ -134,7 +134,19 @@ export class DictionaryController extends BaseController {
     if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new Error('无效的词典 ID')
     if (!this.runtime.db) throw new Error('数据库尚未初始化')
     const service = new DidxImportService(this.runtime.db, getDictionaryIndexRoot(), 1)
-    await this.runtime.dictionaryIndexManager.change(numericId, () => service.rebuild(numericId))
+    await this.runtime.dictionaryIndexManager.change(numericId, async () => {
+      this.runtime.windowManager.closeBrowseWindowForDictionary(numericId)
+      await this.runtime.webServerManager.suspendDictionary(numericId)
+      try {
+        await this.runtime.mdictResourceManager.close(numericId)
+        await this.runtime.resourceCache.removeDictionary(numericId)
+        await service.rebuild(numericId)
+      } finally {
+        await this.runtime.webServerManager.resumeDictionary(numericId)
+      }
+    })
+    this.runtime.clearUnavailableDictionaryNotice(numericId)
+    this.reloadActiveViewIfAffected(numericId)
     return this.db.getDictionaryIndexInfo(dictionaryId)
   }
 
@@ -193,6 +205,7 @@ export class DictionaryController extends BaseController {
       await this.db.deleteDictionary(dictionaryId)
       await this.runtime.resourceCache.removeDictionary(numericId)
     })
+    this.runtime.clearUnavailableDictionaryNotice(numericId)
   }
 
   openDirectory = async (_event: IpcMainInvokeEvent, dictionaryId: string): Promise<void> => {
@@ -239,6 +252,12 @@ export class DictionaryController extends BaseController {
     enabled: boolean
   ): Promise<void> => {
     await this.db.updateDictionaryEnabled(dictionaryId, enabled)
+    if (!enabled) {
+      const numericId = Number(dictionaryId)
+      if (Number.isSafeInteger(numericId) && numericId > 0) {
+        this.runtime.clearUnavailableDictionaryNotice(numericId)
+      }
+    }
   }
 
   updateDictionaryCustomCss = async (
@@ -249,9 +268,19 @@ export class DictionaryController extends BaseController {
     await this.db.updateDictionaryCustomCss(dictionaryId, customCss)
 
     const numericId = Number(dictionaryId)
+    this.reloadActiveViewIfAffected(numericId, false)
+  }
+
+  private reloadActiveViewIfAffected(dictionaryId: number, includeAggregate = true): void {
     const view = this.runtime.activeDictionaryView
-    const currentEntry = view ? parseDictionaryEntryUrl(view.getURL()) : null
-    if (view && !view.isDestroyed && currentEntry?.dictionaryId === numericId) {
+    if (!view || view.isDestroyed) return
+    const currentUrl = view.getURL()
+    const currentEntry = parseDictionaryEntryUrl(currentUrl)
+    if (currentEntry?.dictionaryId === dictionaryId) {
+      view.reload()
+      return
+    }
+    if (includeAggregate && parseDictionaryAggregateUrl(currentUrl)) {
       view.reload()
     }
   }

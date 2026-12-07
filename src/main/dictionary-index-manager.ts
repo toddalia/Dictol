@@ -18,6 +18,17 @@ export type OpenDictionaryIndex = DictionaryIndexDescriptor & {
   index: DidxIndex
 }
 
+export type FailedDictionaryIndex = {
+  dictionaryId: number
+  dictionaryName: string
+  error: unknown
+}
+
+export type AcquiredDictionaryIndexes = {
+  available: OpenDictionaryIndex[]
+  failed: FailedDictionaryIndex[]
+}
+
 export class DictionaryIndexInitializationError extends Error {
   constructor(
     readonly dictionaryName: string,
@@ -170,6 +181,37 @@ export class DictionaryIndexManager {
     return mapWithConcurrency(dictionaryIds, this.openConcurrency, (dictionaryId) =>
       this.acquireRequired(dictionaryId)
     )
+  }
+
+  async acquireAvailable(dictionaryIds: readonly number[]): Promise<AcquiredDictionaryIndexes> {
+    const outcomes = await mapWithConcurrency(
+      dictionaryIds,
+      this.openConcurrency,
+      async (dictionaryId) => {
+        try {
+          return { ok: true as const, opened: await this.acquireRequired(dictionaryId) }
+        } catch (error) {
+          const dictionaryName =
+            error instanceof DictionaryIndexInitializationError
+              ? error.dictionaryName
+              : (this.sources.get(dictionaryId)?.dictionaryName ?? String(dictionaryId))
+          return { ok: false as const, dictionaryId, dictionaryName, error }
+        }
+      }
+    )
+
+    const available: OpenDictionaryIndex[] = []
+    const failed: FailedDictionaryIndex[] = []
+    for (const outcome of outcomes) {
+      if (outcome.ok) available.push(outcome.opened)
+      else
+        failed.push({
+          dictionaryId: outcome.dictionaryId,
+          dictionaryName: outcome.dictionaryName,
+          error: outcome.error
+        })
+    }
+    return { available, failed }
   }
 
   dispose(): void {

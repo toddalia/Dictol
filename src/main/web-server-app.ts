@@ -74,6 +74,8 @@ export type WebDictionaryAppHandle = {
   app: Hono
   updateConfig(config: WebServerRuntimeConfig): void
   releaseDictionary(dictionaryId: number): Promise<void>
+  suspendDictionary(dictionaryId: number): Promise<void>
+  resumeDictionary(dictionaryId: number): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -95,6 +97,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
   const openResources = new Map<number, MdictResourceFiles>()
   const openingResources = new Map<number, Promise<MdictResourceFiles>>()
   const closingIds = new Set<number>()
+  const suspendedIds = new Set<number>()
 
   function getExpectedSessionCookie(): string {
     return createHmac('sha256', signingSecret).update(runtimeConfig.authToken).digest('hex')
@@ -141,7 +144,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     const byId = new Map<number, ActiveDictionary>()
     const allActive: ActiveDictionary[] = []
     for (const row of readyRows) {
-      if (closingIds.has(row.id)) continue
+      if (closingIds.has(row.id) || suspendedIds.has(row.id)) continue
       const entry = catalog.get(row.id)
       if (!entry) continue
       const active: ActiveDictionary = {
@@ -184,7 +187,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
   }
 
   async function acquireIndex(entry: CatalogDictionary): Promise<DidxIndex> {
-    if (disposed || closingIds.has(entry.dictionaryId)) {
+    if (disposed || closingIds.has(entry.dictionaryId) || suspendedIds.has(entry.dictionaryId)) {
       throw new Error('词典索引不可用')
     }
     const existing = openIndexes.get(entry.dictionaryId)
@@ -194,7 +197,12 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     if (!pending) {
       pending = DidxIndex.openForMdx(entry.indexPath, entry.mdxPath)
         .then((index) => {
-          if (disposed || closingIds.has(entry.dictionaryId) || !catalog.has(entry.dictionaryId)) {
+          if (
+            disposed ||
+            closingIds.has(entry.dictionaryId) ||
+            suspendedIds.has(entry.dictionaryId) ||
+            !catalog.has(entry.dictionaryId)
+          ) {
             index.close()
             throw new Error('词典索引已失效')
           }
@@ -212,7 +220,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
   }
 
   async function acquireResourceFiles(entry: CatalogDictionary): Promise<MdictResourceFiles> {
-    if (disposed || closingIds.has(entry.dictionaryId)) {
+    if (disposed || closingIds.has(entry.dictionaryId) || suspendedIds.has(entry.dictionaryId)) {
       throw new Error('词典资源不可用')
     }
     const existing = openResources.get(entry.dictionaryId)
@@ -223,18 +231,14 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
       pending = Promise.resolve()
         .then(() => {
           const mdx = Mdx.open(entry.mdxPath)
-          let mddList: MddList | null = null
-          try {
-            mddList =
-              entry.mddPaths.length > 0
-                ? MddList.open(entry.mddPaths, { recordBlocksCacheBytes: 0 })
-                : null
-          } catch (error) {
-            mdx.close()
-            throw error
-          }
+          const mddList = openAvailableMddList(entry.dictionaryId, entry.mddPaths)
           const files = new MdictResourceFiles(entry.dictionaryId, mdx, mddList)
-          if (disposed || closingIds.has(entry.dictionaryId) || !catalog.has(entry.dictionaryId)) {
+          if (
+            disposed ||
+            closingIds.has(entry.dictionaryId) ||
+            suspendedIds.has(entry.dictionaryId) ||
+            !catalog.has(entry.dictionaryId)
+          ) {
             files.close()
             throw new Error('词典资源已失效')
           }
@@ -337,26 +341,48 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     return entryAssetVersionPromise
   }
 
+  async function closeDictionaryHandles(dictionaryId: number): Promise<void> {
+    await Promise.allSettled([openingIndexes.get(dictionaryId), openingResources.get(dictionaryId)])
+    const index = openIndexes.get(dictionaryId)
+    if (index) {
+      await closeWithRetry(() => index.close())
+      openIndexes.delete(dictionaryId)
+    }
+    const files = openResources.get(dictionaryId)
+    if (files) {
+      await closeWithRetry(() => files.close())
+      openResources.delete(dictionaryId)
+    }
+  }
+
   async function releaseDictionary(dictionaryId: number): Promise<void> {
     closingIds.add(dictionaryId)
+    suspendedIds.delete(dictionaryId)
     catalog.delete(dictionaryId)
     try {
-      await Promise.allSettled([
-        openingIndexes.get(dictionaryId),
-        openingResources.get(dictionaryId)
-      ])
-      const index = openIndexes.get(dictionaryId)
-      if (index) {
-        await closeWithRetry(() => index.close())
-        openIndexes.delete(dictionaryId)
-      }
-      const files = openResources.get(dictionaryId)
-      if (files) {
-        await closeWithRetry(() => files.close())
-        openResources.delete(dictionaryId)
-      }
+      await closeDictionaryHandles(dictionaryId)
     } finally {
       closingIds.delete(dictionaryId)
+    }
+  }
+
+  async function suspendDictionary(dictionaryId: number): Promise<void> {
+    if (disposed) return
+    suspendedIds.add(dictionaryId)
+    await closeDictionaryHandles(dictionaryId)
+  }
+
+  async function resumeDictionary(dictionaryId: number): Promise<void> {
+    if (disposed) {
+      suspendedIds.delete(dictionaryId)
+      return
+    }
+    try {
+      const refreshed = loadStartupCatalog(orm, options.indexRoot, dictionaryId).get(dictionaryId)
+      if (refreshed) catalog.set(dictionaryId, refreshed)
+      else catalog.delete(dictionaryId)
+    } finally {
+      suspendedIds.delete(dictionaryId)
     }
   }
 
@@ -654,13 +680,16 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
       runtimeConfig = { ...nextConfig }
     },
     releaseDictionary,
+    suspendDictionary,
+    resumeDictionary,
     dispose
   }
 }
 
 function loadStartupCatalog(
   orm: DictolDatabase,
-  indexRoot: string
+  indexRoot: string,
+  dictionaryId?: number
 ): Map<number, CatalogDictionary> {
   const readyDictionaries = orm
     .select({
@@ -671,7 +700,13 @@ function loadStartupCatalog(
     })
     .from(dictionary)
     .innerJoin(dictionaryIndex, eq(dictionaryIndex.dictionaryId, dictionary.id))
-    .where(and(eq(dictionary.status, 'ready'), eq(dictionaryIndex.status, 'ready')))
+    .where(
+      and(
+        eq(dictionary.status, 'ready'),
+        eq(dictionaryIndex.status, 'ready'),
+        dictionaryId === undefined ? undefined : eq(dictionary.id, dictionaryId)
+      )
+    )
     .orderBy(asc(dictionary.sortOrder), asc(dictionary.id))
     .all()
 
@@ -842,6 +877,45 @@ function sortByKeyPosition<T extends { keyOrdinal: bigint }>(a: T, b: T): number
   if (a.keyOrdinal > b.keyOrdinal) return 1
   if (a.keyOrdinal < b.keyOrdinal) return -1
   return 0
+}
+
+function openAvailableMddList(dictionaryId: number, paths: readonly string[]): MddList | null {
+  if (paths.length === 0) return null
+  try {
+    return MddList.open([...paths], { recordBlocksCacheBytes: 0 })
+  } catch (error) {
+    console.warn('[WebServer] failed to open MDD list; falling back per volume', {
+      dictionaryId,
+      paths,
+      error
+    })
+  }
+
+  const openablePaths: string[] = []
+  for (const path of paths) {
+    try {
+      const probe = MddList.open([path], { recordBlocksCacheBytes: 0 })
+      probe.close()
+      openablePaths.push(path)
+    } catch (error) {
+      console.warn('[WebServer] skipping unreadable MDD volume', {
+        dictionaryId,
+        filePath: path,
+        error
+      })
+    }
+  }
+  if (openablePaths.length === 0) return null
+  try {
+    return MddList.open(openablePaths, { recordBlocksCacheBytes: 0 })
+  } catch (error) {
+    console.warn('[WebServer] failed to open filtered MDD list; continuing without MDD', {
+      dictionaryId,
+      paths: openablePaths,
+      error
+    })
+    return null
+  }
 }
 
 function mddOrder(fileName: string): number {

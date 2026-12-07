@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { getAppRunTime, type AppRuntime } from './app-runtime'
+import { DictionaryIndexInitializationError } from './dictionary-index-manager'
+import { MdictResourceError } from './mdict-resource-manager'
 import { readDictionaryNoteImage } from './service/dictionary-note-image'
 import type { DBService } from './db-service'
 import {
@@ -329,16 +331,34 @@ export class DictionaryResourceProtocolHandlers {
     const dictionary = await requireDBService(this.runtime).getDictionary(String(dictionaryId))
     if (!dictionary) return textResponse('Dictionary not found', 404)
 
-    const index = await this.runtime.dictionaryIndexManager.acquire(dictionaryId)
-    const indexMatches = await index.index.exact(term)
-    const indexMatch = indexMatches[0]
-    if (!indexMatch) return textResponse('Entry not found', 404)
+    let indexMatch
+    let entry
+    try {
+      const index = await this.runtime.dictionaryIndexManager.acquire(dictionaryId)
+      const indexMatches = await index.index.exact(term)
+      indexMatch = indexMatches[0]
+      if (!indexMatch) return textResponse('Entry not found', 404)
 
-    const entry = await this.runtime.mdictResourceManager.getEntryByLocators(
-      dictionaryId,
-      indexMatch.keyText,
-      indexMatches.sort(this.sortByKeyPosition).map((candidate) => candidate.locator)
-    )
+      entry = await this.runtime.mdictResourceManager.getEntryByLocators(
+        dictionaryId,
+        indexMatch.keyText,
+        indexMatches.sort(this.sortByKeyPosition).map((candidate) => candidate.locator)
+      )
+    } catch (error) {
+      if (
+        error instanceof MdictResourceError ||
+        error instanceof DictionaryIndexInitializationError
+      ) {
+        console.warn('[DictionaryEntry] dictionary unavailable while loading entry', {
+          dictionaryId,
+          dictionaryName: dictionary.name,
+          term,
+          error
+        })
+        return createUnavailableEntryResponse(request, dictionary.name, error)
+      }
+      throw error
+    }
     if (!entry) return textResponse('Entry not found', 404)
 
     if (entry.dictionaryId !== String(dictionaryId)) {
@@ -368,38 +388,62 @@ export class DictionaryResourceProtocolHandlers {
   private async loadAggregateEntryDocument(request: Request, term: string): Promise<Response> {
     const group = await requireDBService(this.runtime).lookupDictionaryEntryGroup(
       term,
-      this.runtime.dictionarySearchScope.get()
+      this.runtime.dictionarySearchScope.get(),
+      (unavailable) => {
+        this.runtime.notifyUnavailableDictionaries(unavailable)
+      }
     )
     if (!group) return textResponse('Entries not found', 404)
 
+    let firstFailure: { dictionaryName: string; error: unknown } | undefined
     const entries = await Promise.all(
-      group.dictionaries.map(async ({ dictionaryId }) => {
-        const index = await this.runtime.dictionaryIndexManager.acquire(Number(dictionaryId))
-        const indexMatches = await index.index.exact(term)
-        const indexMatch = indexMatches[0]
-        const [dictionary, entry] = await Promise.all([
-          requireDBService(this.runtime).getDictionary(String(dictionaryId)),
-          indexMatch
-            ? this.runtime.mdictResourceManager.getEntryByLocators(
-                Number(dictionaryId),
-                indexMatch.keyText,
-                indexMatches.sort(this.sortByKeyPosition).map((candidate) => candidate.locator)
-              )
-            : Promise.resolve(null)
-        ])
-        if (!dictionary || !entry || entry.dictionaryId !== String(dictionaryId)) return null
-        return {
-          dictionaryId: Number(dictionaryId),
-          dictionaryName: dictionary.name,
-          html: entry.html,
-          customCss: dictionary.customCss
+      group.dictionaries.map(async ({ dictionaryId, dictionaryName }) => {
+        try {
+          const index = await this.runtime.dictionaryIndexManager.acquire(Number(dictionaryId))
+          const indexMatches = await index.index.exact(term)
+          const indexMatch = indexMatches[0]
+          const [dictionary, entry] = await Promise.all([
+            requireDBService(this.runtime).getDictionary(String(dictionaryId)),
+            indexMatch
+              ? this.runtime.mdictResourceManager.getEntryByLocators(
+                  Number(dictionaryId),
+                  indexMatch.keyText,
+                  indexMatches.sort(this.sortByKeyPosition).map((candidate) => candidate.locator)
+                )
+              : Promise.resolve(null)
+          ])
+          if (!dictionary || !entry || entry.dictionaryId !== String(dictionaryId)) return null
+          return {
+            dictionaryId: Number(dictionaryId),
+            dictionaryName: dictionary.name,
+            html: entry.html,
+            customCss: dictionary.customCss
+          }
+        } catch (error) {
+          console.warn('[DictionaryEntry] skipping dictionary in aggregate document', {
+            dictionaryId,
+            dictionaryName,
+            term,
+            error
+          })
+          firstFailure ??= { dictionaryName, error }
+          return null
         }
       })
     )
     const validEntries = entries.filter(
       (entry): entry is NonNullable<typeof entry> => entry !== null
     )
-    if (validEntries.length === 0) return textResponse('Entries not found', 404)
+    if (validEntries.length === 0) {
+      if (firstFailure) {
+        return createUnavailableEntryResponse(
+          request,
+          firstFailure.dictionaryName,
+          firstFailure.error
+        )
+      }
+      return textResponse('Entries not found', 404)
+    }
 
     return stringResponse(
       request,
@@ -527,6 +571,34 @@ function isNativeDictionaryResourceUrl(value: string): boolean {
   } catch {
     return false
   }
+}
+
+function createUnavailableEntryResponse(
+  request: Request,
+  dictionaryName: string,
+  error: unknown
+): Response {
+  const detail =
+    error instanceof MdictResourceError
+      ? error.code === 'file-missing'
+        ? '词典 MDX 文件不存在，请检查原文件位置。'
+        : error.code === 'file-changed'
+          ? '词典 MDX 文件已被修改，请在词典库中打开“索引”并点击“重新索引”。'
+          : '无法打开词典文件，请检查文件是否完整并在词典库中重新索引。'
+      : '词典索引与源文件不匹配或已损坏，请在词典库中打开“索引”并点击“重新索引”。'
+  const escapedName = escapeHtml(dictionaryName)
+  const escapedDetail = escapeHtml(detail)
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><style>body{margin:0;padding:32px 24px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#555;background:transparent;}h1{margin:0 0 8px;font-size:15px;font-weight:600;color:#b91c1c;}p{margin:0;font-size:13px;line-height:1.6;}</style></head><body><h1>无法加载词典「${escapedName}」</h1><p>${escapedDetail}</p></body></html>`
+  return stringResponse(request, html, 'text/html; charset=utf-8')
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
 }
 
 function parseDictionaryIdHeader(value: string | null): number | null {

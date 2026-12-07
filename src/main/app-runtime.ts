@@ -78,6 +78,7 @@ export class AppRuntime {
   dictionaryLayout: DictionaryLayout = 'single'
   dictionarySearchScope: DictionarySearchScope = new DictionarySearchScope()
   selectionDictionaryGroupId: number | undefined
+  private readonly notifiedUnavailableDictionaryIds = new Set<number>()
 
   get isInitialized(): boolean {
     return this.initialized
@@ -161,6 +162,32 @@ export class AppRuntime {
     if (!mainWindow.isVisible()) mainWindow.show()
     mainWindow.focus()
     this.windowManager.focusMainWindowRenderer()
+  }
+
+  notifyUnavailableDictionaries(
+    items: readonly { dictionaryId: number; dictionaryName: string }[]
+  ): boolean {
+    const fresh = items.filter(
+      (item) => !this.notifiedUnavailableDictionaryIds.has(item.dictionaryId)
+    )
+    if (fresh.length === 0) return false
+    for (const item of fresh) this.notifiedUnavailableDictionaryIds.add(item.dictionaryId)
+
+    const mainWindow = this.mainWindow
+    if (!mainWindow || mainWindow.webContents.isDestroyed()) return false
+    const message =
+      fresh.length === 1
+        ? `词典「${fresh[0].dictionaryName}」索引不可用，已暂时跳过，请在词典库中重新索引`
+        : `词典「${fresh
+            .slice(0, 2)
+            .map((item) => item.dictionaryName)
+            .join('」「')}」等 ${fresh.length} 部词典索引不可用，已暂时跳过，请在词典库中重新索引`
+    mainWindow.webContents.send('notification:toast', { type: 'error', message })
+    return true
+  }
+
+  clearUnavailableDictionaryNotice(dictionaryId: number): void {
+    this.notifiedUnavailableDictionaryIds.delete(dictionaryId)
   }
 
   lookupSelectionInMainWindow(word: string, dictionaryId?: string): void {
@@ -420,6 +447,7 @@ export class AppRuntime {
     this._dictionaryIndexManager?.dispose()
     this._dictionaryIndexManager = undefined
     this.dictionarySearchScope.clear()
+    this.notifiedUnavailableDictionaryIds.clear()
     this.builtInLexicon?.dispose()
     this.builtInLexicon = undefined
     this.closeDB()

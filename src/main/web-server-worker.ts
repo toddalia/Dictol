@@ -22,6 +22,8 @@ export type WebServerWorkerData = {
 export type WebServerWorkerCommand =
   | { type: 'update-config'; config: WebServerRuntimeConfig }
   | { type: 'release-dictionary'; requestId: string; dictionaryId: number }
+  | { type: 'suspend-dictionary'; requestId: string; dictionaryId: number }
+  | { type: 'resume-dictionary'; requestId: string; dictionaryId: number }
   | { type: 'stop'; requestId: string }
 
 export type WebServerWorkerEvent =
@@ -117,6 +119,30 @@ parentPort?.on('message', (message: WebServerWorkerCommand) => {
   if (message.type === 'release-dictionary') {
     void (appHandle ? appHandle.releaseDictionary(message.dictionaryId) : Promise.resolve())
       .catch((error) => console.warn('[WebServerWorker] release dictionary failed', error))
+      .finally(() => {
+        parentPort?.postMessage({
+          type: 'ack',
+          requestId: message.requestId
+        } satisfies WebServerWorkerEvent)
+      })
+    return
+  }
+
+  if (message.type === 'suspend-dictionary') {
+    void (appHandle ? appHandle.suspendDictionary(message.dictionaryId) : Promise.resolve())
+      .catch((error) => console.warn('[WebServerWorker] suspend dictionary failed', error))
+      .finally(() => {
+        parentPort?.postMessage({
+          type: 'ack',
+          requestId: message.requestId
+        } satisfies WebServerWorkerEvent)
+      })
+    return
+  }
+
+  if (message.type === 'resume-dictionary') {
+    void (appHandle ? appHandle.resumeDictionary(message.dictionaryId) : Promise.resolve())
+      .catch((error) => console.warn('[WebServerWorker] resume dictionary failed', error))
       .finally(() => {
         parentPort?.postMessage({
           type: 'ack',

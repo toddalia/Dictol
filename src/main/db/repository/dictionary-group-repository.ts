@@ -157,4 +157,20 @@ export class DictionaryGroupRepository {
       .orderBy(asc(dictionaryGroupMember.sortOrder), asc(dictionaryGroupMember.dictionaryId))
     return rows.map(({ dictionaryId }) => dictionaryId)
   }
+
+  async listEnabledMemberIds(groupId: number): Promise<number[]> {
+    const rows = await this.db
+      .select({ dictionaryId: dictionaryGroupMember.dictionaryId })
+      .from(dictionaryGroupMember)
+      .innerJoin(dictionary, eq(dictionaryGroupMember.dictionaryId, dictionary.id))
+      .where(
+        and(
+          eq(dictionaryGroupMember.groupId, groupId),
+          eq(dictionary.status, 'ready'),
+          eq(dictionary.enabled, true)
+        )
+      )
+      .orderBy(asc(dictionaryGroupMember.sortOrder), asc(dictionaryGroupMember.dictionaryId))
+    return rows.map(({ dictionaryId }) => dictionaryId)
+  }
 }

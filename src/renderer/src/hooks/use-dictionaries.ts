@@ -17,9 +17,7 @@ export const dictionaryIndexInfoQueryKey = (dictionaryId: string | null) =>
 type DictionarySummary = Awaited<ReturnType<Window['dictol']['dictionaries']['list']>>[number]
 type ReadyDictionary = Awaited<ReturnType<Window['dictol']['dictionaries']['listReady']>>[number]
 type ImportedDictionary = Awaited<ReturnType<Window['dictol']['dictionaries']['import']>>
-type DictionaryIndexInfo = Awaited<
-  ReturnType<Window['dictol']['dictionaries']['getIndexInfo']>
->
+type DictionaryIndexInfo = Awaited<ReturnType<Window['dictol']['dictionaries']['getIndexInfo']>>
 type DictionaryImportRequest = Parameters<Window['dictol']['dictionaries']['import']>[0]
 type ReorderDictionariesContext = { previousDictionaries?: DictionarySummary[] }
 
@@ -52,17 +50,19 @@ export function useDictionaryIndexInfo(
   })
 }
 
-export function useReindexDictionary(): UseMutationResult<
-  DictionaryIndexInfo,
-  Error,
-  string
-> {
+export function useReindexDictionary(): UseMutationResult<DictionaryIndexInfo, Error, string> {
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (dictionaryId) => window.dictol.dictionaries.reindex(dictionaryId),
-    onSuccess: (result, dictionaryId) => {
+    onSuccess: async (result, dictionaryId) => {
       queryClient.setQueryData(dictionaryIndexInfoQueryKey(dictionaryId), result)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: readyDictionariesQueryKey }),
+        queryClient.invalidateQueries({ queryKey: dictionariesQueryKey }),
+        queryClient.invalidateQueries({ queryKey: dictionaryInfoQueryKey(dictionaryId) }),
+        queryClient.invalidateQueries({ queryKey: ['dictionary-entries'] })
+      ])
     }
   })
 }

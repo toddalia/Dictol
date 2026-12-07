@@ -169,22 +169,11 @@ export class MdictResourceManager {
   private async open(dictionaryId: number): Promise<MdictResourceFiles> {
     try {
       const manifest = await this.loadManifest(dictionaryId)
-      await this.validateFiles(manifest.files)
+      await this.validateMdxFile(manifest.mdx)
 
       const mdx = Mdx.open(manifest.mdx.filePath)
-      let mddList: MddList | null = null
-      try {
-        mddList =
-          manifest.mddList.length > 0
-            ? MddList.open(
-                manifest.mddList.map((file) => file.filePath),
-                { recordBlocksCacheBytes: 0 }
-              )
-            : null
-      } catch (error) {
-        mdx.close()
-        throw error
-      }
+      const validMddPaths = await this.filterValidMddPaths(dictionaryId, manifest.mddList)
+      const mddList = openAvailableMddList(dictionaryId, validMddPaths)
 
       const resource = new MdictResourceFiles(dictionaryId, mdx, mddList)
       this.resources.set(dictionaryId, resource)
@@ -216,25 +205,55 @@ export class MdictResourceManager {
     }
   }
 
-  private async validateFiles(files: readonly DictionaryResourceFileRecord[]): Promise<void> {
-    const validations = await Promise.all(files.map((file) => validateMdictFile(file)))
-    for (const [index, file] of files.entries()) {
-      const validation = validations[index]!
-      if (!validation.valid) {
-        const code = validation.reason === 'missing' ? 'file-missing' : 'file-changed'
-        throw new MdictResourceError(code, `词典文件不存在或已被修改：${file.filePath}`)
-      }
+  private async validateMdxFile(file: DictionaryResourceFileRecord): Promise<void> {
+    const validation = await validateMdictFile(file)
+    if (!validation.valid) {
+      const code = validation.reason === 'missing' ? 'file-missing' : 'file-changed'
+      throw new MdictResourceError(code, `词典文件不存在或已被修改：${file.filePath}`)
     }
+    if (validation.lastModifiedToPersist !== null) {
+      await this.db.updateDictionaryFileLastModified(file.id, validation.lastModifiedToPersist)
+    }
+  }
 
-    await Promise.all(
-      files.map((file, index) => {
-        const validation = validations[index]!
-        if (!validation.valid || validation.lastModifiedToPersist === null) {
-          return Promise.resolve()
+  /** MDD 异常非致命：跳过缺失或已变更的 MDD，避免阻断 MDX 正文加载。 */
+  private async filterValidMddPaths(
+    dictionaryId: number,
+    mddFiles: readonly DictionaryResourceFileRecord[]
+  ): Promise<string[]> {
+    if (mddFiles.length === 0) return []
+    const settled = await Promise.all(
+      mddFiles.map(async (file) => {
+        try {
+          const validation = await validateMdictFile(file)
+          return { file, validation, error: undefined }
+        } catch (error) {
+          return { file, validation: undefined, error }
         }
-        return this.db.updateDictionaryFileLastModified(file.id, validation.lastModifiedToPersist)
       })
     )
+
+    const validPaths: string[] = []
+    const lastModifiedUpdates: Array<Promise<void>> = []
+    for (const { file, validation, error } of settled) {
+      if (error || !validation || !validation.valid) {
+        console.warn('[MdictResource] skipping invalid MDD file', {
+          dictionaryId,
+          filePath: file.filePath,
+          reason: validation && !validation.valid ? validation.reason : 'error',
+          error
+        })
+        continue
+      }
+      validPaths.push(file.filePath)
+      if (validation.lastModifiedToPersist !== null) {
+        lastModifiedUpdates.push(
+          this.db.updateDictionaryFileLastModified(file.id, validation.lastModifiedToPersist)
+        )
+      }
+    }
+    if (lastModifiedUpdates.length > 0) await Promise.all(lastModifiedUpdates)
+    return validPaths
   }
 
   private requireManifest(dictionaryId: number): DictionaryResourceManifest {
@@ -249,6 +268,46 @@ export class MdictResourceManager {
       if (attempt < CLOSE_RETRY_LIMIT) await delay(CLOSE_RETRY_DELAY_MS)
     }
     throw new Error('词典文件仍有读取任务未结束，无法安全关闭')
+  }
+}
+
+function openAvailableMddList(dictionaryId: number, paths: readonly string[]): MddList | null {
+  if (paths.length === 0) return null
+  try {
+    return MddList.open([...paths], { recordBlocksCacheBytes: 0 })
+  } catch (error) {
+    console.warn('[MdictResource] failed to open MDD list; falling back per volume', {
+      dictionaryId,
+      paths,
+      error
+    })
+  }
+
+  // 回退逐卷筛选：单个 MDD 损坏时不阻断其他正常 MDD 卷和 MDX 正文。
+  const openablePaths: string[] = []
+  for (const path of paths) {
+    try {
+      const probe = MddList.open([path], { recordBlocksCacheBytes: 0 })
+      probe.close()
+      openablePaths.push(path)
+    } catch (error) {
+      console.warn('[MdictResource] skipping unreadable MDD volume', {
+        dictionaryId,
+        filePath: path,
+        error
+      })
+    }
+  }
+  if (openablePaths.length === 0) return null
+  try {
+    return MddList.open(openablePaths, { recordBlocksCacheBytes: 0 })
+  } catch (error) {
+    console.warn('[MdictResource] failed to open filtered MDD list; continuing without MDD', {
+      dictionaryId,
+      paths: openablePaths,
+      error
+    })
+    return null
   }
 }
 
