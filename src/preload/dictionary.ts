@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { installMouseNavigationGuard } from './mouse-navigation'
 import { createTtsPlayback } from './tts'
 
 window.addEventListener(
@@ -8,6 +9,10 @@ window.addEventListener(
   },
   { capture: true }
 )
+
+installMouseNavigationGuard((direction) => {
+  ipcRenderer.send('dictionary-view:mouse-navigate', direction)
+})
 
 contextBridge.exposeInMainWorld(
   'dictolEntry',

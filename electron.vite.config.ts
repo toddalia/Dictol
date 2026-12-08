@@ -36,6 +36,13 @@ export default defineConfig({
             return `${resolve('src/preload/tts.ts')}?preload=${basename(importer)}`
           }
           if (
+            source === './mouse-navigation' &&
+            importer &&
+            importerPath?.startsWith(`${preloadRoot}/`)
+          ) {
+            return `${resolve('src/preload/mouse-navigation.ts')}?preload=${basename(importer)}`
+          }
+          if (
             source === '../shared/window-chrome' &&
             importer &&
             importerPath?.startsWith(`${preloadRoot}/`)

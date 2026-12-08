@@ -383,6 +383,26 @@ export class SelectionExplanationAction {
     void this.showExplanationDictionary(match)
   }
 
+  handleEntryMouseNavigate(direction: 'back' | 'forward'): void {
+    const view = this.runtime.windowManager.selectionExplanationView
+    if (
+      !view ||
+      view.isDestroyed ||
+      !view.isVisible ||
+      this.explanationPayload?.mode !== 'dictionary'
+    ) {
+      return
+    }
+    const url = view.getURL()
+    const entry = parseDictionaryEntryUrl(url)
+    if (!entry) return
+    this.switchExplanationDictionary(
+      direction === 'back' ? 'left' : 'right',
+      String(entry.dictionaryId),
+      url
+    )
+  }
+
   private switchExplanationDictionary(
     direction: 'left' | 'right',
     dictionaryId: string,
@@ -665,6 +685,12 @@ export class SelectionExplanationAction {
         })
       }
       return { action: 'deny' }
+    })
+    view.webContents.on('did-navigate', () => {
+      view.webContents.navigationHistory.clear()
+    })
+    view.webContents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+      if (isMainFrame) view.webContents.navigationHistory.clear()
     })
     view.webContents.on('will-navigate', (event) => {
       if (event.url.startsWith('dictol-entry://')) return

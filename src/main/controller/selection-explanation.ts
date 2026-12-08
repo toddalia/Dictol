@@ -11,6 +11,7 @@ export class SelectionExplanationController extends BaseController {
     ipcMain.on('selection-explanation:open-in-main', this.openInMain)
     ipcMain.on('selection-explanation:loading-ready', this.loadingReady)
     ipcMain.on('selection-explanation:select-dictionary', this.selectDictionary)
+    ipcMain.on('selection-explanation:mouse-navigate', this.mouseNavigate)
     ipcMain.on('selection-explanation:lookup-word', this.lookupWord)
     ipcMain.on('selection-explanation:show-ai', this.showAi)
     ipcMain.handle('selection-explanation:show-context-lookup', this.showContextLookup)
@@ -65,6 +66,15 @@ export class SelectionExplanationController extends BaseController {
   private readonly selectDictionary = (event: IpcMainEvent, dictionaryId: unknown): void => {
     if (this.isExplanationSender(event.sender) && typeof dictionaryId === 'string') {
       this.explanation.selectExplanationDictionary(dictionaryId)
+    }
+  }
+
+  private readonly mouseNavigate = (event: IpcMainEvent, direction: unknown): void => {
+    if (direction !== 'back' && direction !== 'forward') {
+      throw new TypeError(`Invalid mouse navigation direction: ${String(direction)}`)
+    }
+    if (this.explanation.acceptsEntrySender(event.sender.id)) {
+      this.explanation.handleEntryMouseNavigate(direction)
     }
   }
 

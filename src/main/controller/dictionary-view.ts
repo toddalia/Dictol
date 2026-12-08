@@ -59,6 +59,7 @@ export class DictionaryViewController extends BaseController {
     ipcMain.on('dictionary-view:explain-with-ai', this.explainWithAi)
     ipcMain.handle('dictionary-view:copy-text', this.copyText)
     ipcMain.on('dictionary-view:pointer-down', this.pointerDown)
+    ipcMain.on('dictionary-view:mouse-navigate', this.mouseNavigate)
     ipcMain.on('dictionary-view:show-find-bar', this.showFindBar)
     ipcMain.on('find-bar:find-in-page', this.findInPage)
     ipcMain.on('find-bar:find-next', this.findNext)
@@ -262,6 +263,25 @@ export class DictionaryViewController extends BaseController {
     dismissSearchPopover(this.runtime)
   }
 
+  mouseNavigate = (event: IpcMainEvent, direction: unknown): void => {
+    const validatedDirection = assertMouseNavigationDirection(direction)
+    if (!this.acceptsViewSender(event.sender.id)) return
+    const view = this.availableActiveView
+    if (!view?.isVisible) return
+
+    if (this.runtime.dictionaryLayout === 'aggregate') {
+      view.sendToMainWindow('app:menu-action', validatedDirection)
+      return
+    }
+
+    const dictionaryId = parseDictionaryEntryUrl(view.getURL())?.dictionaryId
+    if (dictionaryId === undefined) return
+    view.sendToMainWindow('dictionary-view:switch-dictionary', {
+      direction: validatedDirection === 'back' ? 'left' : 'right',
+      dictionaryId: String(dictionaryId)
+    })
+  }
+
   findInPage = (event: IpcMainEvent, text: string): void => {
     if (!this.acceptsFindBarSender(event.sender.id) || typeof text !== 'string' || !text) return
     this.activeView.webContents.findInPage(text, { forward: true })
@@ -452,6 +472,12 @@ export class DictionaryViewController extends BaseController {
         })
       }
     )
+    view.webContents.on('did-navigate', () => {
+      view.webContents.navigationHistory.clear()
+    })
+    view.webContents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+      if (isMainFrame) view.webContents.navigationHistory.clear()
+    })
     // Clear any lingering find highlights when a new entry loads
     view.webContents.on('did-finish-load', () => {
       view.webContents.stopFindInPage('clearSelection')
@@ -675,6 +701,13 @@ export class DictionaryViewController extends BaseController {
     }
     return view
   }
+}
+
+function assertMouseNavigationDirection(direction: unknown): 'back' | 'forward' {
+  if (direction !== 'back' && direction !== 'forward') {
+    throw new TypeError(`Invalid mouse navigation direction: ${String(direction)}`)
+  }
+  return direction
 }
 
 function hasUsableBounds(bounds: Rectangle): boolean {
