@@ -49,6 +49,7 @@ async function setup() {
     '../ocr/ocr': {
       captureTextUnderCursor: async (...args) => {
         captureCalls.push(args)
+        args[1]?.()
         return { selection, wordBounds: {} }
       }
     }
@@ -181,6 +182,38 @@ test('context uses the selected dictionary and restores its loaded view without 
   requests[0].resolve({ wordMeaning: 'stale' })
   await nextTurn()
   assert.equal(action.explanationPayload.mode, 'dictionary')
+})
+
+test('direct context lookup can open the dictionary and switch back with the same context', async () => {
+  const { action, requests, cancellations, loads, history, captureCalls } = await setup()
+  const firstLookup = action.lookupUnderCursor('ai')
+  assert.equal(action.explanationPayload.word, '')
+  assert.equal(action.explanationPayload.canReturnToDictionary, false)
+  await nextTurn()
+  assert.equal(action.explanationPayload.state, 'loading')
+  assert.equal(action.explanationPayload.canReturnToDictionary, true)
+  assert.deepEqual(loads, [])
+  const contextId = action.explanationPayload.requestId
+  action.returnToDictionary(contextId)
+  action.returnToDictionary(contextId)
+  await nextTurn()
+
+  assert.equal(action.explanationPayload.mode, 'dictionary')
+  assert.equal(action.explanationPayload.state, 'content')
+  assert.equal(action.explanationPayload.canShowContextLookup, true)
+  assert.deepEqual(loads, ['1/world'])
+  assert.deepEqual(history, ['world'])
+  assert.deepEqual(cancellations, [requests[0].id])
+  requests[0].resolve({ wordMeaning: 'stale' })
+  await firstLookup
+  assert.equal(action.explanationPayload.mode, 'dictionary')
+
+  action.showContextLookup(action.explanationPayload.requestId)
+  assert.deepEqual(requests[1].input, selection)
+  assert.equal(captureCalls.length, 1)
+  requests[1].resolve({ wordMeaning: '世界' })
+  await nextTurn()
+  assert.equal(action.explanationPayload.state, 'content')
 })
 
 for (const outcome of ['success', 'error']) {

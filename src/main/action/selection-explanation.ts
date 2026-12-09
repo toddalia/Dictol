@@ -296,6 +296,9 @@ export class SelectionExplanationAction {
     const dictionary = this.dictionaryPayload
     if (!dictionary) {
       if (payload.mode === 'ai') void this.lookupFromExplanation(payload.word)
+      else if (payload.canReturnToDictionary) {
+        void this.showExplanation(payload.word, undefined, undefined, false, this.lookupContext)
+      }
       return
     }
     this.cancelAiExplanation()
@@ -1128,6 +1131,7 @@ export class SelectionExplanationAction {
   }
 
   private updateExplanation(payload: SelectionExplanationPayload): void {
+    const wordLength = payload.word.trim().length
     this.explanationPayload = {
       ...payload,
       ocrSentence: this.lookupContext?.sentence ?? payload.ocrSentence,
@@ -1138,7 +1142,12 @@ export class SelectionExplanationAction {
         payload.state !== 'loading' &&
         payload.state !== 'refreshing' &&
         Boolean(this.lookupContext),
-      canReturnToDictionary: payload.mode !== 'dictionary' && Boolean(this.dictionaryPayload),
+      canReturnToDictionary:
+        payload.mode !== 'dictionary' &&
+        (Boolean(this.dictionaryPayload) ||
+          (payload.mode === 'ocr-ai' &&
+            wordLength > 0 &&
+            wordLength <= SELECTION_EXPLANATION_MAX_WORD_LENGTH)),
       aiEnabled:
         payload.mode === 'dictionary' ? this.runtime.appConfig.load().aiLookup.enabled : undefined,
       pinned: this.runtime.windowManager.isSelectionExplanationPinned()

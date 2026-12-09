@@ -97,7 +97,7 @@ test('dictionary context icon follows context availability and the AI setting', 
   }
 })
 
-test('context results offer dictionary return during loading, success and error', async () => {
+test('context results expose the dictionary lookup button in the header when available', async () => {
   const React = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
   const { QueryClient, QueryClientProvider } = require('@tanstack/react-query')
@@ -105,8 +105,8 @@ test('context results offer dictionary return during loading, success and error'
     'src/renderer/src/selection-explanation/OcrAiExplanation.tsx',
     { tsconfig: path.join(root, 'tsconfig.web.json') }
   )
-  for (const state of ['loading', 'content', 'error']) {
-    const html = renderToStaticMarkup(
+  const render = (state, word, canReturnToDictionary) =>
+    renderToStaticMarkup(
       React.createElement(
         QueryClientProvider,
         { client: new QueryClient() },
@@ -114,16 +114,18 @@ test('context results offer dictionary return during loading, success and error'
           payload: {
             mode: 'ocr-ai',
             requestId: 1,
-            word: 'world',
-            ocrSentence: 'Hello world.',
+            word,
+            ocrSentence: word ? 'Hello world.' : undefined,
             state,
-            canReturnToDictionary: true
+            canReturnToDictionary
           }
         })
       )
     )
-    assert.match(html, /aria-label="返回词典解释"/)
+  for (const state of ['loading', 'content', 'error']) {
+    assert.match(render(state, 'world', true), /<header[^>]*>.*aria-label="词典查词".*<\/header>/s)
   }
+  assert.doesNotMatch(render('loading', '', false), /aria-label="词典查词"/)
 })
 
 test('contextual lookup shows the star once it has a word', async () => {
