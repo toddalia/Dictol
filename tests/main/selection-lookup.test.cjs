@@ -123,9 +123,9 @@ test('context results expose the dictionary lookup button in the header when ava
       )
     )
   for (const state of ['loading', 'content', 'error']) {
-    assert.match(render(state, 'world', true), /<header[^>]*>.*aria-label="词典查词".*<\/header>/s)
+    assert.match(render(state, 'world', true), /<header[^>]*>.*aria-label="查询词典".*<\/header>/s)
   }
-  assert.doesNotMatch(render('loading', '', false), /aria-label="词典查词"/)
+  assert.doesNotMatch(render('loading', '', false), /aria-label="查询词典"/)
 })
 
 test('contextual lookup shows the star once it has a word', async () => {

@@ -4,7 +4,7 @@ import { useReturnToDictionary } from '@/hooks/use-explanation-mode'
 
 export function DictionaryResultButton({
   requestId,
-  label = '返回词典解释'
+  label = '查询词典'
 }: {
   requestId: number
   label?: string

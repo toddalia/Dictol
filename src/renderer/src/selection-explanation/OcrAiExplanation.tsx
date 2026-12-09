@@ -43,9 +43,7 @@ export function OcrAiExplanation({
         pinned={payload.pinned}
       >
         <PronunciationButton word={payload.word} />
-        {payload.canReturnToDictionary && (
-          <DictionaryResultButton label="词典查词" requestId={payload.requestId} />
-        )}
+        {payload.canReturnToDictionary && <DictionaryResultButton requestId={payload.requestId} />}
         <ExplanationStarButton payload={payload} />
         <Button
           aria-label={saveState === 'saved' ? '已保存到摘抄与笔记' : '保存到摘抄与笔记'}
