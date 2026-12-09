@@ -399,9 +399,9 @@ export class WindowManager {
     if (this.selectionLiquidGlassEnabled) {
       attachLiquidGlass(window.getNativeWindowHandle(), getSelectionPopupGlassOptions(true))
     }
+    window.setAlwaysOnTop(true, 'floating')
     this.ensureNativeAppearanceObserver()
     const surface: SelectionSurfaceWindow = window
-    if (process.platform !== 'darwin') applySelectionWindowBehavior(window)
     const updateViewBounds = (): void => {
       const [width, height] = surface.getContentSize()
       // Keep the native view below the renderer-owned divider instead of sharing its edge pixel.
@@ -661,8 +661,8 @@ export class WindowManager {
       if (this.selectionLiquidGlassEnabled) {
         attachLiquidGlass(window.getNativeWindowHandle(), getSelectionPopupGlassOptions(false))
       }
-      window.setAlwaysOnTop(true, 'floating')
-    } else applySelectionWindowBehavior(window)
+    }
+    window.setAlwaysOnTop(true, 'floating')
     this.ensureNativeAppearanceObserver()
     window.on('closed', () => {
       if (this.selectionTranslationWindow === window) this.selectionTranslationWindow = undefined
