@@ -84,12 +84,27 @@ async function loadModules() {
                         matchKind: 'prefix'
                       }));
                   }
+                  async normalCandidates(query, limit) {
+                    return [
+                      ...(await this.exact(query)).slice(0, limit),
+                      ...(await this.loose(query, limit)),
+                      ...(await this.prefix(query, limit))
+                    ];
+                  }
                   async fuzzy() { return []; }
                   async wildcard() { return []; }
                   async candidates(query) { return this.prefix(query); }
                   close() {
                     this.closed = true;
                     return true;
+                  }
+                }
+                export class DidxCancelToken {
+                  constructor() {
+                    this.isCancelled = false;
+                  }
+                  cancel() {
+                    this.isCancelled = true;
                   }
                 }
                 export class Mdx {

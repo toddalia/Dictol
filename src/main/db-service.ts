@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import type { DidxIndex } from '@dictol/mdict-native'
+import { DidxCancelToken, type DidxIndex } from '@dictol/mdict-native'
 import { generateText, type JSONContent } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { randomUUID } from 'node:crypto'
@@ -21,7 +21,7 @@ import type {
   DictionaryNoteWordGroupSearchResult
 } from '../shared/dictionary-note'
 import type { BuiltInLexiconEntry } from './built-in-lexicon-service'
-import { DidxQueryService } from './didx-query-service'
+import { DidxQueryService, withDidxAbortSignal } from './didx-query-service'
 import { DictionaryIndexInitializationError } from './dictionary-index-manager'
 import type { DictolDatabase } from './db/drizzle'
 import { getDatabasePath, getDictionaryIndexRoot } from './db/paths'
@@ -1204,15 +1204,20 @@ export class DBService {
     prefix: string,
     limit = 50,
     groupId?: number,
-    onUnavailable?: (items: UnavailableDictionaryInfo[]) => void
+    onUnavailable?: (items: UnavailableDictionaryInfo[]) => void,
+    signal?: AbortSignal
   ): Promise<DictionarySearchResult[]> {
     const query = prefix.trim()
-    if (!query) return []
+    if (!query || signal?.aborted) return []
 
     const { indexes } = await this.acquireScopedSearchDictionaries(groupId, onUnavailable)
-    if (indexes.length === 0) return []
+    if (indexes.length === 0 || signal?.aborted) return []
     const service = new DidxQueryService(indexes)
-    return service.candidate(query, limit).then((matches) =>
+    return withDidxAbortSignal(
+      signal,
+      () => new DidxCancelToken(),
+      (options) => service.candidate(query, limit, options)
+    ).then((matches) =>
       matches.map((match) => ({
         word: match.keyText,
         normalizedWord: match.normalizedKey,

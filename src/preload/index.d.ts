@@ -239,7 +239,8 @@ declare global {
         search: (
           prefix: string,
           limit?: number,
-          groupId?: string | null
+          groupId?: string | null,
+          requestId?: string
         ) => Promise<
           {
             word: string
@@ -247,6 +248,7 @@ declare global {
             dictionaryIds: string[]
           }[]
         >
+        cancelSearch: (requestId: string) => void
         lookup: (
           term: string,
           groupId?: string | null

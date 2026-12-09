@@ -118,21 +118,112 @@ pub(super) fn wildcard_prefix(tokens: &[Token]) -> String {
     // from the start in that case rather than incorrectly excluding candidates.
     loose_key(&prefix)
 }
-pub(super) fn wildcard_matches(tokens: &[Token], word: &str) -> bool {
-    let word: Vec<char> = case_key(word).chars().collect();
-    let mut row = vec![false; word.len() + 1];
-    row[0] = true;
-    for token in tokens {
-        let mut next = vec![false; row.len()];
-        next[0] = *token == Token::Many && row[0];
-        for i in 1..row.len() {
-            next[i] = match token {
-                Token::Many => row[i] || next[i - 1],
-                Token::One => row[i - 1],
-                Token::Literal(c) => row[i - 1] && *c == word[i - 1],
-            };
+pub(super) struct WildcardPrefilter {
+    segments: Vec<String>,
+    min_bytes: usize,
+    ends_with: Option<String>,
+}
+
+impl WildcardPrefilter {
+    pub(super) fn from_tokens(tokens: &[Token]) -> Self {
+        let mut segments = Vec::new();
+        let mut current = String::new();
+        for token in tokens {
+            match token {
+                Token::Literal(c) => current.push(*c),
+                Token::One | Token::Many => {
+                    if !current.is_empty() {
+                        let normalized = loose_key(&current);
+                        if !normalized.is_empty() {
+                            segments.push(normalized);
+                        }
+                        current.clear();
+                    }
+                }
+            }
         }
-        row = next;
+        let mut ends_with = None;
+        if !current.is_empty() {
+            let normalized = loose_key(&current);
+            if !normalized.is_empty() {
+                ends_with = Some(normalized.clone());
+                segments.push(normalized);
+            }
+        }
+        let min_bytes = segments.iter().map(String::len).sum();
+        Self {
+            segments,
+            min_bytes,
+            ends_with,
+        }
     }
-    row[word.len()]
+
+    #[inline]
+    pub(super) fn may_match(&self, normalized_key: &str) -> bool {
+        if normalized_key.len() < self.min_bytes {
+            return false;
+        }
+        if let Some(suffix) = &self.ends_with
+            && !normalized_key.ends_with(suffix.as_str())
+        {
+            return false;
+        }
+        let mut rest = normalized_key;
+        for segment in &self.segments {
+            let Some(pos) = rest.find(segment.as_str()) else {
+                return false;
+            };
+            rest = &rest[pos + segment.len()..];
+        }
+        true
+    }
+}
+
+pub(super) struct WildcardMatcher {
+    word: Vec<char>,
+    row: Vec<bool>,
+    next: Vec<bool>,
+}
+
+impl WildcardMatcher {
+    pub(super) fn new() -> Self {
+        Self {
+            word: Vec::new(),
+            row: Vec::new(),
+            next: Vec::new(),
+        }
+    }
+
+    pub(super) fn matches(&mut self, tokens: &[Token], word: &str) -> bool {
+        self.word.clear();
+        self.word.extend(word.trim().nfc().case_fold().nfc());
+        let cols = self.word.len() + 1;
+        self.row.clear();
+        self.row.resize(cols, false);
+        self.next.clear();
+        self.next.resize(cols, false);
+        self.row[0] = true;
+        for token in tokens {
+            self.next[0] = *token == Token::Many && self.row[0];
+            match token {
+                Token::Many => {
+                    for i in 1..cols {
+                        self.next[i] = self.row[i] || self.next[i - 1];
+                    }
+                }
+                Token::One => {
+                    for i in 1..cols {
+                        self.next[i] = self.row[i - 1];
+                    }
+                }
+                Token::Literal(c) => {
+                    for i in 1..cols {
+                        self.next[i] = self.row[i - 1] && *c == self.word[i - 1];
+                    }
+                }
+            }
+            std::mem::swap(&mut self.row, &mut self.next);
+        }
+        self.row[self.word.len()]
+    }
 }

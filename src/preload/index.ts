@@ -329,9 +329,13 @@ const api = Object.freeze({
     search: (
       prefix: string,
       limit?: number,
-      groupId?: string | null
+      groupId?: string | null,
+      requestId?: string
     ): Promise<DictionarySearchResult[]> =>
-      ipcRenderer.invoke('dictionary-entries:search', prefix, limit, groupId),
+      ipcRenderer.invoke('dictionary-entries:search', prefix, limit, groupId, requestId),
+    cancelSearch: (requestId: string): void => {
+      ipcRenderer.send('dictionary-entries:cancel-search', requestId)
+    },
     lookup: (term: string, groupId?: string | null): Promise<DictionaryEntryGroup | null> =>
       ipcRenderer.invoke('dictionary-entries:lookup', term, groupId),
     listGroups: (): Promise<DictionarySearchGroup[]> =>

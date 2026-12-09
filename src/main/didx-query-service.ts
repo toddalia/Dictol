@@ -7,13 +7,80 @@ export interface DidxMatch {
   distance?: number
 }
 
+export interface DidxCancelTokenLike {
+  cancel(): void
+  readonly isCancelled?: boolean
+}
+
+export interface DidxQueryOptions {
+  signal?: AbortSignal
+  cancelToken?: DidxCancelTokenLike
+}
+
 export interface DidxIndex {
-  exact(query: string): Promise<DidxMatch[]>
-  loose(query: string, limit?: number): Promise<DidxMatch[]>
-  prefix(query: string, limit?: number): Promise<DidxMatch[]>
-  fuzzy(query: string, distance?: number, limit?: number): Promise<DidxMatch[]>
-  wildcard(pattern: string, limit?: number): Promise<DidxMatch[]>
+  exact(
+    query: string,
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[]>
+  loose(
+    query: string,
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[]>
+  prefix(
+    query: string,
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[]>
+  normalCandidates(
+    query: string,
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[]>
+  fuzzy(
+    query: string,
+    distance?: number | null,
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[]>
+  wildcard(
+    pattern: string,
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[]>
   candidates(query: string, limit?: number): Promise<DidxMatch[]>
+}
+
+export function isDidxCancelledError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'Cancelled'
+  )
+}
+
+export async function withDidxAbortSignal<T>(
+  signal: AbortSignal | undefined,
+  createToken: () => DidxCancelTokenLike,
+  run: (options?: DidxQueryOptions) => Promise<T>
+): Promise<T> {
+  if (!signal) return run(undefined)
+  const cancelToken = createToken()
+  if (signal.aborted) {
+    cancelToken.cancel()
+    return run({ signal, cancelToken })
+  }
+  const onAbort = (): void => {
+    cancelToken.cancel()
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await run({ signal, cancelToken })
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
 }
 
 export interface EnabledDidxIndex {
@@ -42,19 +109,37 @@ export class DidxQueryService {
     }
   }
 
-  async exact(query: string): Promise<DictionaryDidxMatch[]> {
-    return this.queryEach((index) => index.exact(query))
+  async exact(query: string, options?: DidxQueryOptions): Promise<DictionaryDidxMatch[]> {
+    const isCancelled = createCancellationCheck(options)
+    if (isCancelled()) return []
+    return this.queryEach(
+      (index) => index.exact(query, undefined, options?.cancelToken),
+      isCancelled
+    )
   }
 
-  async candidate(query: string, limit = DEFAULT_LIMIT): Promise<DidxCandidate[]> {
+  async candidate(
+    query: string,
+    limit = DEFAULT_LIMIT,
+    options?: DidxQueryOptions
+  ): Promise<DidxCandidate[]> {
     limit = boundedLimit(limit)
+    const isCancelled = createCancellationCheck(options)
+    if (isCancelled()) return []
+    const cancelToken = options?.cancelToken
     const wildcard = isSupportedWildcardPattern(query)
     const matches = wildcard
-      ? await this.queryEach((index) => index.wildcard(query, limit))
-      : await this.normalCandidates(query, limit)
+      ? await this.queryEach((index) => index.wildcard(query, limit, cancelToken), isCancelled)
+      : await this.normalCandidates(query, limit, cancelToken, isCancelled)
+    if (isCancelled()) return []
     let candidates = this.mergeCandidates(matches, limit, query)
     if (!wildcard && candidates.length === 0) {
-      const fuzzy = await this.queryEach((index) => index.fuzzy(query, undefined, limit))
+      if (isCancelled()) return []
+      const fuzzy = await this.queryEach(
+        (index) => index.fuzzy(query, undefined, limit, cancelToken),
+        isCancelled
+      )
+      if (isCancelled()) return []
       candidates = this.mergeFuzzyCandidates(fuzzy, limit, query)
     }
     return candidates
@@ -106,46 +191,63 @@ export class DidxQueryService {
     )
   }
 
-  private async normalCandidates(query: string, limit: number): Promise<DictionaryDidxMatch[]> {
-    return this.queryEach(async (index) => {
-      const [exact, loose, prefix] = await Promise.all([
-        index.exact(query).then((matches) => matches.slice(0, limit)),
-        index.loose(query, limit),
-        index.prefix(query, limit)
-      ])
-      return [...exact, ...loose, ...prefix]
-    })
+  private async normalCandidates(
+    query: string,
+    limit: number,
+    cancelToken: DidxCancelTokenLike | undefined,
+    isCancelled: () => boolean
+  ): Promise<DictionaryDidxMatch[]> {
+    return this.queryEach((index) => index.normalCandidates(query, limit, cancelToken), isCancelled)
   }
 
   private async queryEach(
-    query: (index: DidxIndex) => Promise<DidxMatch[]>
+    query: (index: DidxIndex) => Promise<DidxMatch[]>,
+    isCancelled: () => boolean
   ): Promise<DictionaryDidxMatch[]> {
     const groups = await mapWithConcurrency(
       this.dictionaries,
       this.queryConcurrency,
-      async ({ dictionaryId, index }) =>
-        (await query(index)).map((match) => ({ ...match, dictionaryId }))
+      async ({ dictionaryId, index }) => {
+        if (isCancelled()) return []
+        try {
+          const matches = await query(index)
+          if (isCancelled()) return []
+          return matches.map((match) => ({ ...match, dictionaryId }))
+        } catch (error) {
+          if (isDidxCancelledError(error) || isCancelled()) return []
+          throw error
+        }
+      },
+      isCancelled
     )
+    if (isCancelled()) return []
     return groups.flat()
   }
+}
+
+function createCancellationCheck(options?: DidxQueryOptions): () => boolean {
+  if (!options?.signal && !options?.cancelToken) return () => false
+  return () => Boolean(options.signal?.aborted || options.cancelToken?.isCancelled)
 }
 
 async function mapWithConcurrency<T, R>(
   values: readonly T[],
   concurrency: number,
-  mapper: (value: T) => Promise<R>
+  mapper: (value: T) => Promise<R>,
+  shouldStop: () => boolean
 ): Promise<R[]> {
-  const results = new Array<R>(values.length)
+  const results: R[] = []
   let nextIndex = 0
   const worker = async (): Promise<void> => {
     while (true) {
+      if (shouldStop()) return
       const index = nextIndex++
       if (index >= values.length) return
       results[index] = await mapper(values[index])
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, () => worker()))
-  return results
+  return results.filter((entry): entry is R => entry !== undefined)
 }
 
 function isSupportedWildcardPattern(query: string): boolean {

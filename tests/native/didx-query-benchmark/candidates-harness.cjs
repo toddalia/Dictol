@@ -19,7 +19,10 @@ function createCandidatesPair(paths, concurrency = 8) {
         limit = boundedLimit(limit)
         // Call the existing Rust API without altering its fuzzy or wildcard behavior.
         // Reuse production bounded scheduling and global merge for a multi-index result.
-        const matches = await merger.queryEach((index) => index.candidates(query, limit))
+        const matches = await merger.queryEach(
+          (index) => index.candidates(query, limit),
+          () => false
+        )
         return merger.mergeCandidates(matches, limit, query)
       }
     },

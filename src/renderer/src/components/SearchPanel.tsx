@@ -63,7 +63,7 @@ export const SearchPanel = (): React.JSX.Element => {
     data: results = [],
     isFetching,
     isError: isSearchError
-  } = useDictionarySearch(debouncedQuery, 50, groupId)
+  } = useDictionarySearch(displayInCompactMode ? '' : debouncedQuery, 50, groupId)
   const { data: onlineDictionaries = [] } = useOnlineDictionaries()
   const { data: history = [] } = useQueryHistory()
 

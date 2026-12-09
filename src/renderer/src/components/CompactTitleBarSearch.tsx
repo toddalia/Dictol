@@ -73,7 +73,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     isFetching,
     isError: isSearchError
   } = useDictionarySearch(
-    searchDisabled ? '' : debouncedQuery,
+    searchDisabled || !popoverOpen ? '' : debouncedQuery,
     SEARCH_POPOVER_SUGGESTION_LIMIT,
     activeScopeId
   )

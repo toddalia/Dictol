@@ -1,4 +1,4 @@
-import { DidxIndex, MddList, Mdx } from '@dictol/mdict-native'
+import { DidxCancelToken, DidxIndex, MddList, Mdx } from '@dictol/mdict-native'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
@@ -16,7 +16,7 @@ import {
   dictionaryGroupMember,
   dictionaryIndex
 } from './db/schema'
-import { DidxQueryService } from './didx-query-service'
+import { DidxQueryService, withDidxAbortSignal } from './didx-query-service'
 import { createWebEntryDocument } from './entry-document'
 import { bytesResponse, getMimeType, stringResponse, textResponse } from './http-resource-response'
 import { MdictResourceFiles } from './mdict-resource-files'
@@ -482,9 +482,17 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     const scope = resolveActiveScope()
     if (scope.dictionaries.length === 0) return c.json({ items: [] })
 
+    const signal = c.req.raw.signal
+    if (signal.aborted) return c.json({ items: [] })
+
     const activeIndexes = await acquireActiveIndexes(scope.dictionaries)
+    if (signal.aborted) return c.json({ items: [] })
     const service = new DidxQueryService(activeIndexes)
-    const matches = await service.candidate(query, limit)
+    const matches = await withDidxAbortSignal(
+      signal,
+      () => new DidxCancelToken(),
+      (options) => service.candidate(query, limit, options)
+    )
     return c.json({
       items: matches.map((match) => ({
         word: match.keyText,

@@ -107,6 +107,9 @@ pub enum Error {
     /// MDX LINK 解析错误。
     #[error(transparent)]
     Link(#[from] LinkError),
+    /// DIDX 查询在扫描中途被调用方取消。
+    #[error("DIDX query cancelled")]
+    Cancelled,
 }
 
 impl Error {

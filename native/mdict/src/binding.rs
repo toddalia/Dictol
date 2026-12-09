@@ -384,6 +384,36 @@ pub struct Mdx {
     dictionary: CloseableDictionary<CoreMdx>,
 }
 
+/// 跨词典共享的轻量 DIDX 查询取消令牌。
+#[napi]
+pub struct DidxCancelToken {
+    cancelled: Arc<AtomicBool>,
+}
+
+#[napi]
+impl DidxCancelToken {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[napi]
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    #[napi(getter)]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    fn clone_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+}
+
 /// 已完成构建的 DIDX 只读索引。
 #[napi]
 pub struct DidxIndex {
@@ -448,42 +478,82 @@ impl DidxIndex {
 
     /// Return physical matches in the strict original/case tier, optionally truncated.
     #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
-    pub fn exact(&self, query: String, limit: Option<u32>) -> Result<AsyncTask<QueryDidxTask>> {
+    pub fn exact(
+        &self,
+        query: String,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<QueryDidxTask>> {
         Ok(AsyncTask::new(QueryDidxTask {
             index: self.index.get()?,
             query,
             limit: limit.map(|n| n as usize),
             kind: DidxQueryKind::Exact,
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
         }))
     }
 
     #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
-    pub fn loose(&self, query: String, limit: Option<u32>) -> Result<AsyncTask<QueryDidxTask>> {
+    pub fn loose(
+        &self,
+        query: String,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<QueryDidxTask>> {
         Ok(AsyncTask::new(QueryDidxTask {
             index: self.index.get()?,
             query,
             limit: limit.map(|n| n as usize),
             kind: DidxQueryKind::Loose,
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
         }))
     }
 
     #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
-    pub fn prefix(&self, query: String, limit: Option<u32>) -> Result<AsyncTask<QueryDidxTask>> {
+    pub fn prefix(
+        &self,
+        query: String,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<QueryDidxTask>> {
         Ok(AsyncTask::new(QueryDidxTask {
             index: self.index.get()?,
             query,
             limit: limit.map(|n| n as usize),
             kind: DidxQueryKind::Prefix,
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
         }))
     }
 
     #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
-    pub fn wildcard(&self, query: String, limit: Option<u32>) -> Result<AsyncTask<QueryDidxTask>> {
+    pub fn normal_candidates(
+        &self,
+        query: String,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<QueryDidxTask>> {
+        Ok(AsyncTask::new(QueryDidxTask {
+            index: self.index.get()?,
+            query,
+            limit: limit.map(|n| n as usize),
+            kind: DidxQueryKind::NormalCandidates,
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
+        }))
+    }
+
+    #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
+    pub fn wildcard(
+        &self,
+        query: String,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<QueryDidxTask>> {
         Ok(AsyncTask::new(QueryDidxTask {
             index: self.index.get()?,
             query,
             limit: limit.map(|n| n as usize),
             kind: DidxQueryKind::Wildcard,
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
         }))
     }
 
@@ -498,6 +568,7 @@ impl DidxIndex {
             query,
             limit: limit.map(|n| n as usize),
             kind: DidxQueryKind::Candidates,
+            cancel: None,
         }))
     }
 
@@ -507,12 +578,14 @@ impl DidxIndex {
         query: String,
         max_distance: Option<u32>,
         limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
     ) -> Result<AsyncTask<QueryDidxTask>> {
         Ok(AsyncTask::new(QueryDidxTask {
             index: self.index.get()?,
             query,
             limit: limit.map(|n| n as usize),
             kind: DidxQueryKind::Fuzzy(max_distance.map(|n| n as usize)),
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
         }))
     }
 
@@ -1128,6 +1201,7 @@ enum DidxQueryKind {
     Exact,
     Loose,
     Prefix,
+    NormalCandidates,
     Fuzzy(Option<usize>),
     Wildcard,
     Candidates,
@@ -1138,6 +1212,7 @@ pub struct QueryDidxTask {
     query: String,
     limit: Option<usize>,
     kind: DidxQueryKind,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Task for QueryDidxTask {
@@ -1145,12 +1220,29 @@ impl Task for QueryDidxTask {
     type JsValue = Vec<DidxMatch>;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        let cancel = self.cancel.as_deref();
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(to_napi_error(crate::Error::Cancelled));
+        }
         match self.kind {
-            DidxQueryKind::Exact => self.index.exact(&self.query, self.limit),
-            DidxQueryKind::Loose => self.index.loose(&self.query, self.limit),
-            DidxQueryKind::Prefix => self.index.prefix(&self.query, self.limit),
-            DidxQueryKind::Fuzzy(distance) => self.index.fuzzy(&self.query, distance, self.limit),
-            DidxQueryKind::Wildcard => self.index.wildcard(&self.query, self.limit),
+            DidxQueryKind::Exact => self.index.exact_with_cancel(&self.query, self.limit, cancel),
+            DidxQueryKind::Loose => self.index.loose_with_cancel(&self.query, self.limit, cancel),
+            DidxQueryKind::Prefix => {
+                self.index
+                    .prefix_with_cancel(&self.query, self.limit, cancel)
+            }
+            DidxQueryKind::NormalCandidates => {
+                self.index
+                    .normal_candidates_with_cancel(&self.query, self.limit, cancel)
+            }
+            DidxQueryKind::Fuzzy(distance) => {
+                self.index
+                    .fuzzy_with_cancel(&self.query, distance, self.limit, cancel)
+            }
+            DidxQueryKind::Wildcard => {
+                self.index
+                    .wildcard_with_cancel(&self.query, self.limit, cancel)
+            }
             DidxQueryKind::Candidates => self.index.candidates(&self.query, self.limit),
         }
         .map_err(to_napi_error)
@@ -2015,5 +2107,8 @@ fn bigint_to_u64(value: BigInt, label: &str) -> Result<u64> {
 }
 
 fn to_napi_error(error: crate::Error) -> Error {
-    Error::from_reason(error.to_string())
+    match error {
+        crate::Error::Cancelled => Error::new(Status::Cancelled, "DIDX query cancelled"),
+        other => Error::from_reason(other.to_string()),
+    }
 }

@@ -72,14 +72,29 @@ test('native collection matches production candidate semantics and lifecycle', a
           }
         }
         // Validate each unmerged stage as well as final merged results.
+        const normalCandidates = pair.node.normalCandidates('app', 50, undefined, () => false)
         for (const [query, stage, baseline] of [
-          ['app', 'normal', pair.node.normalCandidates('app', 50)],
-          ['app*', 'wildcard', pair.node.queryEach((index) => index.wildcard('app*', 50))],
-          ['applf', 'fuzzy', pair.node.queryEach((index) => index.fuzzy('applf', undefined, 50))]
+          ['app', 'normal', normalCandidates],
+          [
+            'app*',
+            'wildcard',
+            pair.node.queryEach(
+              (index) => index.wildcard('app*', 50),
+              () => false
+            )
+          ],
+          [
+            'applf',
+            'fuzzy',
+            pair.node.queryEach(
+              (index) => index.fuzzy('applf', undefined, 50),
+              () => false
+            )
+          ]
         ]) {
           assert.deepStrictEqual(await pair.native.query(query, stage, 50), await baseline)
         }
-        const expected = await pair.node.normalCandidates('app', 50)
+        const expected = await normalCandidates
         const pending = pair.native.query('app', 'normal', 50)
         pair.native.clear()
         assert.deepStrictEqual(await pending, expected, 'in-flight query retains its snapshot')

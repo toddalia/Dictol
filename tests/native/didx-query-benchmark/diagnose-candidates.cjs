@@ -17,7 +17,7 @@ async function main() {
   const results = []
   try {
     for (const query of ['apple', 'hello', 'app', '中文']) {
-      const normal = await pair.baseline.normalCandidates(query, limit)
+      const normal = await pair.baseline.normalCandidates(query, limit, undefined, () => false)
       const globalNormal = pair.baseline.mergeCandidates(normal, limit, query)
       const dictionaries = []
       for (const [i, index] of indexes.entries()) {

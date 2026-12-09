@@ -2,14 +2,15 @@
 use crate::{Error, Result};
 mod matching;
 pub use matching::MatchKind;
-use matching::{normalize, rank, wildcard_matches, wildcard_prefix};
+use matching::{WildcardMatcher, WildcardPrefilter, normalize, rank, wildcard_prefix};
 use memmap2::Mmap;
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use xxhash_rust::xxh64::xxh64;
 
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -21,6 +22,7 @@ const NORMALIZATION_VERSION: u32 = 2;
 const BLOCK_TERMS: usize = 32;
 const MAX_LIMIT: usize = 10_000;
 const MAX_FUZZY_DISTANCE: usize = 4;
+const FUZZY_INF: usize = MAX_FUZZY_DISTANCE + 1;
 
 /// One source record. The format adapter, not DIDX, interprets the locator.
 #[derive(Debug, Clone)]
@@ -85,7 +87,8 @@ pub struct DidxMetadata {
 }
 #[derive(Debug)]
 struct Block {
-    first_key: String,
+    key_offset: usize,
+    key_len: usize,
     offset: usize,
     length: usize,
     terms: usize,
@@ -98,6 +101,7 @@ pub struct DidxIndex {
     mmap: Mmap,
     metadata: DidxMetadata,
     blocks: Vec<Block>,
+    verified_blocks: Vec<AtomicU64>,
 }
 #[derive(Debug)]
 struct BuildEntry {
@@ -408,8 +412,9 @@ impl DidxIndex {
         let mut next_offset = HEADER_SIZE;
         let mut counted_terms = 0u64;
         for _ in 0..block_count {
-            let length = d.size()?;
-            let first_key = d.text(length)?.to_owned();
+            let key_len = d.size()?;
+            let key_offset = directory_offset + d.pos;
+            let first_key = d.text(key_len)?;
             let offset = d.size64()?;
             let length = d.size64()?;
             let checksum = d.u64()?;
@@ -421,14 +426,18 @@ impl DidxIndex {
                 .checked_add(length)
                 .filter(|end| *end <= directory_offset)
                 .ok_or_else(|| d.error("DIDX block range"))?;
-            if blocks.last().is_some_and(|b| b.first_key >= first_key) {
+            if blocks
+                .last()
+                .is_some_and(|b| &mmap[b.key_offset..b.key_offset + b.key_len] >= first_key.as_bytes())
+            {
                 return Err(d.error("DIDX restart keys are not sorted"));
             }
             counted_terms = counted_terms
                 .checked_add(count as u64)
                 .ok_or_else(|| d.error("DIDX count overflow"))?;
             blocks.push(Block {
-                first_key,
+                key_offset,
+                key_len,
                 offset,
                 length,
                 terms: count,
@@ -442,10 +451,14 @@ impl DidxIndex {
         {
             return Err(d.error("DIDX inconsistent directory/counts"));
         }
+        let verified_blocks = (0..blocks.len().div_ceil(64))
+            .map(|_| AtomicU64::new(0))
+            .collect();
         Ok(Self {
             path,
             mmap,
             blocks,
+            verified_blocks,
             metadata: DidxMetadata {
                 entry_count: entries,
                 term_count: terms,
@@ -467,15 +480,31 @@ impl DidxIndex {
         }
         Ok(index)
     }
+    #[inline]
+    fn block_key_bytes(&self, block: &Block) -> &[u8] {
+        &self.mmap[block.key_offset..block.key_offset + block.key_len]
+    }
     fn block(&self, index: usize) -> Result<BlockCursor<'_>> {
+        self.block_inner(index, true)
+    }
+    fn block_inner(&self, index: usize, use_cache: bool) -> Result<BlockCursor<'_>> {
         let block = &self.blocks[index];
         let bytes = &self.mmap[block.offset..block.offset + block.length];
-        if xxh64(bytes, 0) != block.checksum {
-            return Err(Error::invalid(
-                &self.path,
-                block.offset as u64,
-                "DIDX block checksum mismatch",
-            ));
+        let word_index = index / 64;
+        let bit_mask = 1u64 << (index % 64);
+        let already_verified = use_cache
+            && (self.verified_blocks[word_index].load(Ordering::Relaxed) & bit_mask) != 0;
+        if !already_verified {
+            if xxh64(bytes, 0) != block.checksum {
+                return Err(Error::invalid(
+                    &self.path,
+                    block.offset as u64,
+                    "DIDX block checksum mismatch",
+                ));
+            }
+            if use_cache {
+                self.verified_blocks[word_index].fetch_or(bit_mask, Ordering::Relaxed);
+            }
         }
         let mut cursor = Cursor::new(bytes, &self.path);
         let base_ordinal = cursor.varint()?;
@@ -485,18 +514,27 @@ impl DidxIndex {
             remaining: block.terms,
             key: Vec::new(),
             first: true,
-            first_key: &block.first_key,
-            next_key: self.blocks.get(index + 1).map(|b| b.first_key.as_str()),
+            first_key: self.block_key_bytes(block),
+            next_key: self.blocks.get(index + 1).map(|b| self.block_key_bytes(b)),
         })
     }
     fn start_block(&self, query: &str) -> usize {
         self.blocks
-            .partition_point(|b| b.first_key.as_str() <= query)
+            .partition_point(|b| self.block_key_bytes(b) <= query.as_bytes())
             .saturating_sub(1)
     }
     /// Original spelling first, then Unicode case-equivalent records. No default truncation.
     pub fn exact(&self, query: &str, limit: Option<usize>) -> Result<Vec<IndexMatch>> {
-        let mut hits = self.search(query, None, false)?;
+        self.exact_with_cancel(query, limit, None)
+    }
+    /// Cancellable variant of [`Self::exact`].
+    pub fn exact_with_cancel(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
+        let mut hits = self.search(query, None, false, cancel)?;
         hits.retain(|hit| rank(query, &hit.key_text) <= MatchKind::CaseInsensitive);
         for hit in &mut hits {
             hit.match_kind = rank(query, &hit.key_text);
@@ -509,7 +547,16 @@ impl DidxIndex {
     }
     /// Accent/punctuation/spacing alternatives, kept separate from exact records.
     pub fn loose(&self, query: &str, limit: Option<usize>) -> Result<Vec<IndexMatch>> {
-        let mut hits = self.search(query, None, false)?;
+        self.loose_with_cancel(query, limit, None)
+    }
+    /// Cancellable variant of [`Self::loose`].
+    pub fn loose_with_cancel(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
+        let mut hits = self.search(query, None, false, cancel)?;
         hits.retain(|hit| rank(query, &hit.key_text) == MatchKind::Loose);
         for hit in &mut hits {
             hit.match_kind = MatchKind::Loose;
@@ -520,7 +567,17 @@ impl DidxIndex {
     /// Prefix match: rank at most 5 * limit matching normalized terms (1000 without a limit).
     /// Returns one physical representative per normalized term.
     pub fn prefix(&self, query: &str, limit: Option<usize>) -> Result<Vec<IndexMatch>> {
+        self.prefix_with_cancel(query, limit, None)
+    }
+    /// Cancellable variant of [`Self::prefix`].
+    pub fn prefix_with_cancel(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
         check_query(query)?;
+        check_cancelled(cancel)?;
         let scan_limit = limit.map_or(1000, |limit| limit.saturating_mul(5));
         let limit = normalize_limit(limit);
         let original = query.trim();
@@ -531,9 +588,11 @@ impl DidxIndex {
         let mut best = BinaryHeap::new();
         let mut scanned = 0;
         'blocks: for index in self.start_block(&query)..self.blocks.len() {
+            check_cancelled(cancel)?;
             let mut block = self.block(index)?;
-            while let Some(term) = block.next()? {
-                if term.key < query {
+            while let Some(term) = block.next_ref()? {
+                check_cancelled(cancel)?;
+                if term.key < query.as_str() {
                     continue;
                 }
                 if !term.key.starts_with(&query) {
@@ -542,7 +601,11 @@ impl DidxIndex {
                 let mut postings = Cursor::new(term.postings, &self.path);
                 let mut representative = None;
                 for _ in 0..term.count {
-                    let (ordinal, locator, display) = self.read_posting_fields(&term, &mut postings)?;
+                    let (ordinal, locator, display) = self.read_posting_fields_raw(
+                        term.key,
+                        term.base_ordinal,
+                        &mut postings,
+                    )?;
                     let kind = rank(original, &display);
                     if representative
                         .as_ref()
@@ -558,7 +621,7 @@ impl DidxIndex {
                 best.push((
                     kind,
                     display.chars().count(),
-                    term.key,
+                    term.key.to_owned(),
                     display,
                     ordinal,
                     locator,
@@ -585,8 +648,139 @@ impl DidxIndex {
             })
             .collect())
     }
-    fn search(&self, query: &str, limit: Option<usize>, prefix: bool) -> Result<Vec<IndexMatch>> {
+    /// Single-pass normal candidate scan combining exact (truncated to limit), loose, and prefix
+    /// with identical semantics and per-tier budgets to calling each method independently.
+    pub fn normal_candidates(&self, query: &str, limit: Option<usize>) -> Result<Vec<IndexMatch>> {
+        self.normal_candidates_with_cancel(query, limit, None)
+    }
+    /// Cancellable variant of [`Self::normal_candidates`].
+    pub fn normal_candidates_with_cancel(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
         check_query(query)?;
+        check_cancelled(cancel)?;
+        let scan_limit = limit.map_or(1000, |limit| limit.saturating_mul(5));
+        let limit = normalize_limit(limit);
+        let original = query.trim();
+        let norm_query = normalize(original);
+        if norm_query.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut exact_hits: Vec<(MatchKind, u64, String, &[u8])> = Vec::new();
+        let mut loose_hits: Vec<(u64, String, &[u8])> = Vec::new();
+        let mut prefix_best = BinaryHeap::new();
+        let mut scanned = 0;
+        'blocks: for index in self.start_block(&norm_query)..self.blocks.len() {
+            check_cancelled(cancel)?;
+            let mut block = self.block(index)?;
+            while let Some(term) = block.next_ref()? {
+                check_cancelled(cancel)?;
+                if term.key < norm_query.as_str() {
+                    continue;
+                }
+                if !term.key.starts_with(&norm_query) {
+                    break 'blocks;
+                }
+                let is_exact_group = term.key == norm_query.as_str();
+                let mut postings = Cursor::new(term.postings, &self.path);
+                let mut representative: Option<(MatchKind, u64, String, &[u8])> = None;
+                for _ in 0..term.count {
+                    let (ordinal, locator, display) = self.read_posting_fields_raw(
+                        term.key,
+                        term.base_ordinal,
+                        &mut postings,
+                    )?;
+                    let kind = rank(original, &display);
+                    let better_rep = representative
+                        .as_ref()
+                        .is_none_or(|(best_kind, best_ordinal, _, _)| {
+                            (kind, ordinal) < (*best_kind, *best_ordinal)
+                        });
+                    if is_exact_group {
+                        if kind <= MatchKind::CaseInsensitive {
+                            if better_rep {
+                                representative = Some((kind, ordinal, display.clone(), locator));
+                            }
+                            exact_hits.push((kind, ordinal, display, locator));
+                        } else if kind == MatchKind::Loose && loose_hits.len() < limit {
+                            if better_rep {
+                                representative = Some((kind, ordinal, display.clone(), locator));
+                            }
+                            loose_hits.push((ordinal, display, locator));
+                        } else if better_rep {
+                            representative = Some((kind, ordinal, display, locator));
+                        }
+                    } else if better_rep {
+                        representative = Some((kind, ordinal, display, locator));
+                    }
+                }
+                let (kind, ordinal, display, locator) = representative.unwrap();
+                prefix_best.push((
+                    kind,
+                    display.chars().count(),
+                    term.key.to_owned(),
+                    display,
+                    ordinal,
+                    locator,
+                ));
+                if prefix_best.len() > limit {
+                    prefix_best.pop();
+                }
+                scanned += 1;
+                if scanned >= scan_limit {
+                    break 'blocks;
+                }
+            }
+        }
+        exact_hits.sort_by_key(|(kind, ordinal, _, _)| (*kind, *ordinal));
+        exact_hits.truncate(limit);
+        let mut output = Vec::with_capacity(exact_hits.len() + loose_hits.len() + prefix_best.len());
+        for (kind, ordinal, key_text, locator) in exact_hits {
+            output.push(IndexMatch {
+                key_text,
+                normalized_key: norm_query.clone(),
+                key_ordinal: ordinal,
+                locator: locator.to_vec(),
+                match_kind: kind,
+                distance: None,
+            });
+        }
+        for (ordinal, key_text, locator) in loose_hits {
+            output.push(IndexMatch {
+                key_text,
+                normalized_key: norm_query.clone(),
+                key_ordinal: ordinal,
+                locator: locator.to_vec(),
+                match_kind: MatchKind::Loose,
+                distance: None,
+            });
+        }
+        for (kind, _, normalized_key, key_text, key_ordinal, locator) in
+            prefix_best.into_sorted_vec()
+        {
+            output.push(IndexMatch {
+                key_text,
+                normalized_key,
+                key_ordinal,
+                locator: locator.to_vec(),
+                match_kind: kind,
+                distance: None,
+            });
+        }
+        Ok(output)
+    }
+    fn search(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        prefix: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
+        check_query(query)?;
+        check_cancelled(cancel)?;
         let original = query.trim();
         let query = normalize(original);
         let limit = if prefix {
@@ -599,6 +793,7 @@ impl DidxIndex {
         }
         let mut output = Vec::new();
         for index in self.start_block(&query)..self.blocks.len() {
+            check_cancelled(cancel)?;
             let mut block = self.block(index)?;
             while let Some(term) = block.next()? {
                 if term.key.as_str() < query.as_str() {
@@ -633,7 +828,18 @@ impl DidxIndex {
         max_distance: Option<usize>,
         limit: Option<usize>,
     ) -> Result<Vec<IndexMatch>> {
+        self.fuzzy_with_cancel(query, max_distance, limit, None)
+    }
+    /// Cancellable variant of [`Self::fuzzy`].
+    pub fn fuzzy_with_cancel(
+        &self,
+        query: &str,
+        max_distance: Option<usize>,
+        limit: Option<usize>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
         check_query(query)?;
+        check_cancelled(cancel)?;
         if query.chars().count() > 256 {
             return Err(Error::unsupported(
                 "DIDX fuzzy query exceeds 256 characters",
@@ -651,59 +857,71 @@ impl DidxIndex {
         let mut matcher = FuzzyMatcher::new(&query, maximum);
         let mut best = BinaryHeap::new();
         let mut best_distance = maximum + 1;
-        let mut index = 0;
+        let first_char = query.chars().next().unwrap();
+        let mut first_buf = [0u8; 4];
+        let first_str = first_char.encode_utf8(&mut first_buf);
+        let first_bytes = first_str.as_bytes();
+        let mut index = self.start_block(first_str);
         let mut skip_until: Vec<u8> = Vec::new();
-        while index < self.blocks.len() {
+        let query_char_len = query.chars().count();
+        'blocks: while index < self.blocks.len() {
+            check_cancelled(cancel)?;
             // A rejected trie prefix describes a contiguous byte range. Jump
             // across whole blocks in that range using the sparse directory.
             if !skip_until.is_empty() {
                 let target = self
                     .blocks
-                    .partition_point(|b| b.first_key.as_bytes() < skip_until.as_slice())
+                    .partition_point(|b| self.block_key_bytes(b) < skip_until.as_slice())
                     .saturating_sub(1);
                 index = index.max(target);
             }
+            let block_first = self.block_key_bytes(&self.blocks[index]);
+            if block_first > first_bytes && !block_first.starts_with(first_bytes) {
+                break;
+            }
             let mut block = self.block(index)?;
             let mut term_index = 0;
-            while let Some(term) = block.next()? {
+            while let Some(term) = block.next_ref()? {
+                check_cancelled(cancel)?;
                 let current_term = term_index;
                 term_index += 1;
-                if term.key.as_bytes() < skip_until.as_slice() {
+                let key_bytes = term.key.as_bytes();
+                if key_bytes < first_bytes {
                     continue;
                 }
-                let distance = matcher.distance(&term.key);
-                if let Some(prefix) = matcher.rejected_prefix() {
-                    skip_until = prefix.into_bytes();
-                    // UTF-8 never contains 0xff, so a byte successor always exists.
-                    *skip_until.last_mut().unwrap() += 1;
-                    if self
+                if !key_bytes.starts_with(first_bytes) {
+                    break 'blocks;
+                }
+                if key_bytes < skip_until.as_slice() {
+                    continue;
+                }
+                let distance = matcher.distance(term.key);
+                if matcher.write_rejected_skip_until(&mut skip_until)
+                    && self
                         .blocks
                         .get(index + 1)
-                        .is_some_and(|b| b.first_key.as_bytes() < skip_until.as_slice())
-                    {
-                        break;
-                    }
+                        .is_some_and(|b| self.block_key_bytes(b) < skip_until.as_slice())
+                {
+                    break;
                 }
-                if distance <= maximum {
-                    let shared_prefix = shared_prefix_length(&query, &term.key);
+                if distance <= matcher.maximum() {
+                    let shared_prefix = shared_prefix_length(&query, term.key);
                     if shared_prefix == 0 {
                         continue;
                     }
                     if distance < best_distance {
                         best.clear();
                         best_distance = distance;
+                        matcher.set_maximum(best_distance);
                     } else if distance > best_distance {
                         continue;
                     }
-                    let length_difference = query
-                        .chars()
-                        .count()
-                        .abs_diff(term.key.chars().count());
+                    let length_difference = query_char_len.abs_diff(term.key.chars().count());
                     best.push((
                         distance,
                         Reverse(shared_prefix),
                         length_difference,
-                        term.key,
+                        term.key.to_owned(),
                         index,
                         current_term,
                     ));
@@ -716,6 +934,7 @@ impl DidxIndex {
         }
         let mut output = Vec::new();
         for (distance, _, _, _, index, term_index) in best.into_sorted_vec() {
+            check_cancelled(cancel)?;
             let mut block = self.block(index)?;
             for i in 0..=term_index {
                 let term = block.next()?.unwrap();
@@ -774,7 +993,17 @@ impl DidxIndex {
     }
     /// Full-headword glob: ? is one Unicode scalar, * is zero or more. Backslash escapes literals.
     pub fn wildcard(&self, pattern: &str, limit: Option<usize>) -> Result<Vec<IndexMatch>> {
+        self.wildcard_with_cancel(pattern, limit, None)
+    }
+    /// Cancellable variant of [`Self::wildcard`].
+    pub fn wildcard_with_cancel(
+        &self,
+        pattern: &str,
+        limit: Option<usize>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<IndexMatch>> {
         check_query(pattern)?;
+        check_cancelled(cancel)?;
         let trimmed_pattern = pattern.trim_start();
         if trimmed_pattern.starts_with('*') || trimmed_pattern.starts_with('?') {
             return Err(Error::unsupported(
@@ -790,27 +1019,51 @@ impl DidxIndex {
         }
         let tokens = matching::parse_pattern(pattern)?;
         let prefix = wildcard_prefix(&tokens);
+        let prefilter = WildcardPrefilter::from_tokens(&tokens);
+        let mut matcher = WildcardMatcher::new();
         let mut output = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut matched: Vec<(String, u64, &[u8])> = Vec::new();
         for index in self.start_block(&prefix)..self.blocks.len() {
+            check_cancelled(cancel)?;
             let mut block = self.block(index)?;
-            while let Some(term) = block.next()? {
-                if term.key < prefix {
+            while let Some(term) = block.next_ref()? {
+                check_cancelled(cancel)?;
+                if term.key < prefix.as_str() {
                     continue;
                 }
                 if !prefix.is_empty() && !term.key.starts_with(&prefix) {
                     return Ok(output);
                 }
-                let mut hits = Vec::new();
-                self.append(&term, usize::MAX, &mut hits)?;
-                hits.sort_by(|a, b| {
-                    (&a.key_text, a.key_ordinal).cmp(&(&b.key_text, b.key_ordinal))
-                });
-                for mut hit in hits {
-                    if wildcard_matches(&tokens, &hit.key_text) && seen.insert(hit.key_text.clone())
+                if !prefilter.may_match(term.key) {
+                    continue;
+                }
+                matched.clear();
+                let mut postings = Cursor::new(term.postings, &self.path);
+                for _ in 0..term.count {
+                    let (ordinal, locator, display) = self.read_posting_fields_cow(
+                        term.key,
+                        term.base_ordinal,
+                        &mut postings,
+                    )?;
+                    if !seen.contains(display.as_ref()) && matcher.matches(&tokens, display.as_ref())
                     {
-                        hit.match_kind = MatchKind::Wildcard;
-                        output.push(hit);
+                        matched.push((display.into_owned(), ordinal, locator));
+                    }
+                }
+                if matched.len() > 1 {
+                    matched.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+                }
+                for (display, ordinal, locator) in matched.drain(..) {
+                    if seen.insert(display.clone()) {
+                        output.push(IndexMatch {
+                            key_text: display,
+                            normalized_key: term.key.to_owned(),
+                            key_ordinal: ordinal,
+                            locator: locator.to_vec(),
+                            match_kind: MatchKind::Wildcard,
+                            distance: None,
+                        });
                         if output.len() == limit {
                             return Ok(output);
                         }
@@ -843,9 +1096,27 @@ impl DidxIndex {
         term: &Term<'_>,
         cursor: &mut Cursor<'a>,
     ) -> Result<(u64, &'a [u8], String)> {
+        self.read_posting_fields_raw(&term.key, term.base_ordinal, cursor)
+    }
+    fn read_posting_fields_raw<'a>(
+        &self,
+        term_key: &str,
+        base_ordinal: u64,
+        cursor: &mut Cursor<'a>,
+    ) -> Result<(u64, &'a [u8], String)> {
+        let (ordinal, locator, display) =
+            self.read_posting_fields_cow(term_key, base_ordinal, cursor)?;
+        Ok((ordinal, locator, display.into_owned()))
+    }
+    fn read_posting_fields_cow<'a, 'b>(
+        &self,
+        term_key: &'b str,
+        base_ordinal: u64,
+        cursor: &mut Cursor<'a>,
+    ) -> Result<(u64, &'a [u8], Cow<'b, str>)> {
         let ordinal = cursor
             .varint()?
-            .checked_add(term.base_ordinal)
+            .checked_add(base_ordinal)
             .filter(|n| *n < self.metadata.entry_count)
             .ok_or_else(|| cursor.error("DIDX ordinal out of range"))?;
         let locator_size = cursor.size()?;
@@ -858,14 +1129,17 @@ impl DidxIndex {
             return Err(cursor.error("DIDX display too long"));
         }
         let display = if display_size == 0 {
-            term.key.clone()
+            Cow::Borrowed(term_key)
         } else {
-            let mut display = term.key.as_bytes().to_vec();
+            let mut display = term_key.as_bytes().to_vec();
             cursor.front_text(&mut display)?;
             if display.len() != display_size - 1 {
                 return Err(cursor.error("DIDX display length mismatch"));
             }
-            String::from_utf8(display).map_err(|_| cursor.error("DIDX invalid display UTF-8"))?
+            Cow::Owned(
+                String::from_utf8(display)
+                    .map_err(|_| cursor.error("DIDX invalid display UTF-8"))?,
+            )
         };
         Ok((ordinal, locator, display))
     }
@@ -873,7 +1147,7 @@ impl DidxIndex {
     pub fn validate(&self) -> Result<()> {
         let mut entries = 0u64;
         for index in 0..self.blocks.len() {
-            let mut block = self.block(index)?;
+            let mut block = self.block_inner(index, false)?;
             while let Some(term) = block.next()? {
                 let mut postings = Cursor::new(term.postings, &self.path);
                 let mut previous_ordinal = None;
@@ -904,17 +1178,23 @@ struct Term<'a> {
     postings: &'a [u8],
     base_ordinal: u64,
 }
+struct TermRef<'a, 'b> {
+    key: &'b str,
+    count: usize,
+    postings: &'a [u8],
+    base_ordinal: u64,
+}
 struct BlockCursor<'a> {
     cursor: Cursor<'a>,
     base_ordinal: u64,
     remaining: usize,
     key: Vec<u8>,
     first: bool,
-    first_key: &'a str,
-    next_key: Option<&'a str>,
+    first_key: &'a [u8],
+    next_key: Option<&'a [u8]>,
 }
 impl<'a> BlockCursor<'a> {
-    fn next(&mut self) -> Result<Option<Term<'a>>> {
+    fn next_ref<'b>(&'b mut self) -> Result<Option<TermRef<'a, 'b>>> {
         if self.remaining == 0 {
             if !self.cursor.done() {
                 return Err(self.cursor.error("DIDX trailing block bytes"));
@@ -924,7 +1204,9 @@ impl<'a> BlockCursor<'a> {
         self.cursor.sorted_front_text(&mut self.key, self.first)?;
         let key = std::str::from_utf8(&self.key)
             .map_err(|_| self.cursor.error("DIDX invalid key UTF-8"))?;
-        if (self.first && key != self.first_key) || self.next_key.is_some_and(|next| key >= next) {
+        if (self.first && key.as_bytes() != self.first_key)
+            || self.next_key.is_some_and(|next| key.as_bytes() >= next)
+        {
             return Err(self.cursor.error("DIDX key order/restart mismatch"));
         }
         self.first = false;
@@ -935,11 +1217,19 @@ impl<'a> BlockCursor<'a> {
             return Err(self.cursor.error("DIDX impossible posting count"));
         }
         self.remaining -= 1;
-        Ok(Some(Term {
-            key: key.to_owned(),
+        Ok(Some(TermRef {
+            key,
             count,
             postings,
             base_ordinal: self.base_ordinal,
+        }))
+    }
+    fn next(&mut self) -> Result<Option<Term<'a>>> {
+        Ok(self.next_ref()?.map(|term| Term {
+            key: term.key.to_owned(),
+            count: term.count,
+            postings: term.postings,
+            base_ordinal: term.base_ordinal,
         }))
     }
 }
@@ -948,16 +1238,11 @@ struct FuzzyMatcher {
     query: Vec<char>,
     maximum: usize,
     previous: Vec<char>,
+    current: Vec<char>,
     rows: Vec<Vec<usize>>,
+    active_rows: usize,
 }
 impl FuzzyMatcher {
-    fn rejected_prefix(&self) -> Option<String> {
-        if self.rows.last().unwrap().iter().all(|n| *n > self.maximum) {
-            Some(self.previous[..self.rows.len() - 1].iter().collect())
-        } else {
-            None
-        }
-    }
     fn new(query: &str, maximum: usize) -> Self {
         let query: Vec<_> = query.chars().collect();
         let first = (0..=query.len()).collect();
@@ -965,40 +1250,80 @@ impl FuzzyMatcher {
             query,
             maximum,
             previous: Vec::new(),
+            current: Vec::new(),
             rows: vec![first],
+            active_rows: 1,
         }
     }
+    #[inline]
+    fn maximum(&self) -> usize {
+        self.maximum
+    }
+    #[inline]
+    fn set_maximum(&mut self, maximum: usize) {
+        self.maximum = maximum;
+    }
+    fn write_rejected_skip_until(&self, skip_until: &mut Vec<u8>) -> bool {
+        let last = &self.rows[self.active_rows - 1];
+        if last.iter().all(|&n| n > self.maximum) {
+            skip_until.clear();
+            let mut buf = [0u8; 4];
+            for &ch in &self.previous[..self.active_rows - 1] {
+                skip_until.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            }
+            if let Some(last_byte) = skip_until.last_mut() {
+                // UTF-8 never contains 0xff, so a byte successor always exists.
+                *last_byte += 1;
+                return true;
+            }
+        }
+        false
+    }
     fn distance(&mut self, key: &str) -> usize {
-        let chars: Vec<char> = key.chars().collect();
-        let shared = chars
+        self.current.clear();
+        self.current.extend(key.chars());
+        let shared = self
+            .current
             .iter()
             .zip(&self.previous)
             .take_while(|(a, b)| a == b)
             .count()
-            .min(self.rows.len() - 1);
-        self.rows.truncate(shared + 1);
-        self.previous = chars;
-        if self.rows[shared].iter().all(|n| *n > self.maximum) {
-            return self.maximum + 1;
+            .min(self.active_rows - 1);
+        std::mem::swap(&mut self.previous, &mut self.current);
+        self.active_rows = shared + 1;
+        if self.rows[shared].iter().all(|&n| n > self.maximum) {
+            return FUZZY_INF;
         }
+        let query_len = self.query.len();
+        let maximum = self.maximum;
         for i in shared..self.previous.len() {
-            let previous = &self.rows[i];
-            let mut row = vec![self.maximum + 1; self.query.len() + 1];
-            row[0] = i + 1;
-            let from = (i + 1).saturating_sub(self.maximum).max(1);
-            let to = (i + 1 + self.maximum).min(self.query.len());
-            for j in from..=to {
-                row[j] = (previous[j] + 1)
-                    .min(row[j - 1] + 1)
-                    .min(previous[j - 1] + usize::from(self.previous[i] != self.query[j - 1]));
+            if self.rows.len() <= i + 1 {
+                self.rows.push(vec![FUZZY_INF; query_len + 1]);
             }
-            let impossible = row.iter().all(|n| *n > self.maximum);
-            self.rows.push(row);
-            if impossible {
-                return self.maximum + 1;
+            let (left, right) = self.rows.split_at_mut(i + 1);
+            let previous = &left[i];
+            let row = &mut right[0];
+            row.fill(FUZZY_INF);
+            row[0] = i + 1;
+            let mut min_val = row[0];
+            let from = (i + 1).saturating_sub(maximum).max(1);
+            let to = (i + 1 + maximum).min(query_len);
+            let ch = self.previous[i];
+            for j in from..=to {
+                let value = (previous[j] + 1)
+                    .min(row[j - 1] + 1)
+                    .min(previous[j - 1] + usize::from(ch != self.query[j - 1]));
+                row[j] = value;
+                if value < min_val {
+                    min_val = value;
+                }
+            }
+            self.active_rows = i + 2;
+            if min_val > maximum {
+                return FUZZY_INF;
             }
         }
-        self.rows.last().unwrap()[self.query.len()]
+        self.rows[self.active_rows - 1][query_len]
     }
 }
 
@@ -1106,6 +1431,13 @@ impl<'a> Cursor<'a> {
 }
 fn normalize_limit(limit: Option<usize>) -> usize {
     limit.unwrap_or(50).min(MAX_LIMIT)
+}
+#[inline]
+fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
 }
 fn check_query(query: &str) -> Result<()> {
     if query.len() > 65_536 {
@@ -1489,8 +1821,10 @@ mod tests {
                         .filter(|(d, shared, _, _, _)| *d <= maximum && shared.0 > 0)
                         .collect();
                     expected.sort();
+                    let best_distance = expected.first().map(|(d, _, _, _, _)| *d);
                     let expected: Vec<_> = expected
                         .into_iter()
+                        .take_while(|(d, _, _, _, _)| Some(*d) == best_distance)
                         .take(limit)
                         .map(|(_, _, _, _, key)| key)
                         .collect();

@@ -12,8 +12,11 @@ import { DictionaryIndexInitializationError } from '../dictionary-index-manager'
 import { BaseController } from './base-controller'
 
 export class DictionaryEntryController extends BaseController {
+  private readonly activeSearches = new Map<string, AbortController>()
+
   override mount(): void {
     ipcMain.handle('dictionary-entries:search', this.search)
+    ipcMain.on('dictionary-entries:cancel-search', this.cancelSearch)
     ipcMain.handle('dictionary-entries:lookup', this.lookup)
     ipcMain.handle('dictionary-entries:list-groups', this.listGroups)
     ipcMain.handle('dictionary-search-scope:get', this.getSearchScope)
@@ -29,14 +32,45 @@ export class DictionaryEntryController extends BaseController {
   }
 
   search = async (
-    _event: IpcMainInvokeEvent,
+    event: IpcMainInvokeEvent,
     prefix: string,
     limit?: number,
-    groupId?: string | null
+    groupId?: string | null,
+    requestId?: string
   ): Promise<DictionarySearchResult[]> => {
-    return this.db.searchDictionaryEntries(prefix, limit, parseGroupId(groupId), (unavailable) => {
-      this.runtime.notifyUnavailableDictionaries(unavailable)
-    })
+    const normalizedRequestId = parseRequestId(requestId)
+    const searchKey =
+      normalizedRequestId === undefined ? undefined : `${event.sender.id}:${normalizedRequestId}`
+    let controller: AbortController | undefined
+    if (searchKey !== undefined) {
+      this.activeSearches.get(searchKey)?.abort()
+      controller = new AbortController()
+      this.activeSearches.set(searchKey, controller)
+    }
+    try {
+      return await this.db.searchDictionaryEntries(
+        prefix,
+        limit,
+        parseGroupId(groupId),
+        (unavailable) => {
+          this.runtime.notifyUnavailableDictionaries(unavailable)
+        },
+        controller?.signal
+      )
+    } finally {
+      if (searchKey !== undefined && this.activeSearches.get(searchKey) === controller) {
+        this.activeSearches.delete(searchKey)
+      }
+    }
+  }
+
+  cancelSearch = (event: Electron.IpcMainEvent, requestId: unknown): void => {
+    if (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 128) return
+    const searchKey = `${event.sender.id}:${requestId}`
+    const controller = this.activeSearches.get(searchKey)
+    if (!controller) return
+    controller.abort()
+    this.activeSearches.delete(searchKey)
   }
 
   lookup = async (
@@ -107,6 +141,14 @@ export class DictionaryEntryController extends BaseController {
 
 function serializeGroupId(groupId: number | undefined): string | null {
   return groupId === undefined ? null : String(groupId)
+}
+
+function parseRequestId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || value.length === 0 || value.length > 128) {
+    throw new Error('无效的搜索请求 ID')
+  }
+  return value
 }
 
 function parseGroupId(value: string | null | undefined): number | undefined {
