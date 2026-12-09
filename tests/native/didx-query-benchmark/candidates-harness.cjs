@@ -10,8 +10,8 @@ function createCandidatesPair(paths, concurrency = 8) {
     }))
   const baselineIndexes = open()
   const combinedIndexes = open()
-  const baseline = new DidxQueryService(baselineIndexes, { getBaseForms: () => [] }, concurrency)
-  const merger = new DidxQueryService(combinedIndexes, { getBaseForms: () => [] }, concurrency)
+  const baseline = new DidxQueryService(baselineIndexes, concurrency)
+  const merger = new DidxQueryService(combinedIndexes, concurrency)
   return {
     baseline,
     combined: {

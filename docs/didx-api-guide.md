@@ -7,7 +7,7 @@
 | 你要做什么                                     | 使用什么                                                 |
 | ---------------------------------------------- | -------------------------------------------------------- |
 | 输入时显示候选词                               | `DidxQueryService.candidate()`                           |
-| 用户提交查询，获得精确结果、词形关联和拼写建议 | `DidxQueryService.lookup()`                              |
+| 用户提交查询，查找精确词条                     | `DidxQueryService.exact()`                               |
 | 导入词典、打开或重建索引                       | `DidxImportService`                                      |
 | 单独测试某部词典的索引                         | 原生 `DidxIndex`                                         |
 | 从搜索结果读取 MDX 释义                        | 对应词典的 `Mdx.readIndexRecord()`                       |
@@ -94,7 +94,7 @@ const subjects = await index.wildcard('p*ology', 50)
 
 这里的结果取决于实际词典内容，不会凭空生成词条。
 
-原生 `candidates()` 不解析通配符，也不查询词形表。需要自动识别通配符、查询词形关联时使用第 6 节的服务层。
+需要自动识别通配符时，使用第 6 节的 `DidxQueryService.candidate()`。
 
 ### 返回对象
 
@@ -142,58 +142,30 @@ await index.wildcard('a\\?b', 50) // 匹配字面 a?b
 ```ts
 import { DidxIndex } from '@dictol/mdict-native'
 import { DidxQueryService } from '../src/main/didx-query-service'
-import { WordFormService } from '../src/main/word-form-service'
 
 const index = await DidxIndex.openForMdx(
   '/absolute/path/index.didx',
   '/absolute/path/dictionary.mdx'
 )
-const forms = new WordFormService('/absolute/path/ecdict.sqlite')
 try {
   await index.validate()
-  const search = new DidxQueryService([{ dictionaryId: 74, index }], forms)
+  const search = new DidxQueryService([{ dictionaryId: 74, index }])
 
   // 输入阶段：候选和拼写建议。
   const candidates = await search.candidate('definately', 20)
 
-  // 提交查询：分组返回，不自动替换用户输入。
-  const result = await search.lookup('running', 50)
+  // 提交查询：获取精确词条记录。
+  const result = await search.exact('running')
   console.log(candidates, result)
 } finally {
   // DidxQueryService 不拥有 reader，调用方负责关闭。
   index.close()
-  forms.dispose()
 }
 ```
 
 多部词典就在构造数组中添加多个 `{ dictionaryId, index }`。应用层每次查询从数据库读取 `status=ready AND enabled=true` 的词典，懒加载所需索引后新建服务实例；服务默认最多同时查询 8 部词典。
 
-当前应用查询路径不使用 ECDICT；若独立调用服务需要词形关联，才显式传入 `WordFormService`。
-
-### lookup 返回分组
-
-```ts
-type DidxLookupResult = {
-  query: string
-  exact: DictionaryDidxMatch[]
-  relatedForms: Array<{ form: string; matches: DictionaryDidxMatch[] }>
-  loose: DictionaryDidxMatch[]
-  suggestions: DidxCandidate[]
-  wildcard: DidxCandidate[]
-}
-```
-
-| 字段           | 界面应该如何使用                                                            |
-| -------------- | --------------------------------------------------------------------------- |
-| `exact`        | 读取并展示原输入词的释义；保留各词典和重复记录                              |
-| `relatedForms` | 单独显示“相关原型”；只有已启用词典存在该原型才返回                          |
-| `loose`        | 单独显示拼写变体，不冒充精确命中                                            |
-| `suggestions`  | exact 为空时的候选建议，可能包含 loose、prefix、fuzzy；不是全部自动纠错结果 |
-| `wildcard`     | 输入含 `*` 或 `?` 时使用，其余结果组为空，跳过词形关联                      |
-
-例如 `saw` 可以同时在 exact 中有自己的词条，在 relatedForms 中关联 `see`。`running`/`ran` 可关联 `run`，`mice` 可关联 `mouse`。词形关联只发生在 `lookup()`，输入阶段的 `candidate()` 不查询词形表。
-
-`lookup(query, limit)` 的 limit 不截断 exact 和每个原型的精确记录；loose 是跨词典总上限，按传入词典顺序收集。suggestions/wildcard 是合并排序后的候选上限。服务层把有限数值 limit 向下取整并限制在 0–10,000，非有限值抛错。
+`exact(query)` 返回各词典的精确记录，保留同词头的多条记录。`candidate(query, limit)` 的 `limit` 是跨词典合并排序后的上限。有限数值向下取整并限制在 0–10,000，非有限值抛错。
 
 ## 6.1 应用级索引容器
 
@@ -225,7 +197,7 @@ manager.getAll() // 当前已经加载的索引
 
 `DictionaryDidxMatch` 比原生结果多一个 `dictionaryId`。`DidxCandidate` 还包含 `dictionaryIds: number[]`，表示该候选在本次各词典返回的结果中出现的来源，不是全库命中总数。
 
-多词典候选按不区分大小写的规范化 key 合并；`dictionaryId` 和 locator 属于被选中的代表词条。点击候选后，若要加载全部词典释义，应重新 `lookup(candidate.keyText)`，再按每条结果的 `dictionaryId` 选择对应的 MDX reader，调用 `readIndexRecord(match.locator)`。不要用同一个 MDX reader 解码所有词典的 locator。
+多词典候选按词头的小写形式合并。`dictionaryId` 和 `locator` 属于选中的代表词条。若要加载全部词典释义，点击候选后调用 `exact(candidate.keyText)`，再按每条结果的 `dictionaryId` 选择对应的 MDX reader，调用 `readIndexRecord(match.locator)`。
 
 ## 7. 导入与自动重建
 
@@ -332,8 +304,7 @@ try {
 
 ## 10. 可参考的测试与设计
 
-- [真实 API 与词形库集成测试](../scripts/didx-search-integration.test.ts)
-- [多词典查询服务测试](../scripts/didx-query-service.test.ts)
-- [导入和重建测试](../scripts/didx-import-service.test.ts)
+- [桌面端查询与索引重建测试](../tests/main/index-mismatch-and-rebuild.test.cjs)
+- [Web 查询测试](../tests/main/web-server.test.cjs)
 - [原生类型声明](../native/mdict/index.d.ts)（由构建生成，不手工修改）
 - [当前 DIDX v3 设计、文件布局与性能记录](./didx-v3.md)

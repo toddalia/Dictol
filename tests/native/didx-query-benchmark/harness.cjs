@@ -25,7 +25,7 @@ function createPair(paths, threads, concurrency = 8) {
   }))
   const native = new addon.NativeDidxCollection(concurrency, threads)
   paths.forEach((indexPath, position) => native.set(position + 1, indexPath))
-  const node = new DidxQueryService(dictionaries, { getBaseForms: () => [] }, concurrency)
+  const node = new DidxQueryService(dictionaries, concurrency)
   const rust = {
     async candidate(query, limit = 50) {
       limit = boundedLimit(limit)

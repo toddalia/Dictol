@@ -21,10 +21,6 @@ export interface EnabledDidxIndex {
   index: DidxIndex
 }
 
-export interface WordFormLookup {
-  getBaseForms(word: string): string[]
-}
-
 export type DictionaryDidxMatch = DidxMatch & {
   dictionaryId: number
 }
@@ -33,27 +29,12 @@ export type DidxCandidate = DictionaryDidxMatch & {
   dictionaryIds: number[]
 }
 
-export type RelatedFormMatches = {
-  form: string
-  matches: DictionaryDidxMatch[]
-}
-
-export type DidxLookupResult = {
-  query: string
-  exact: DictionaryDidxMatch[]
-  relatedForms: RelatedFormMatches[]
-  loose: DictionaryDidxMatch[]
-  suggestions: DidxCandidate[]
-  wildcard: DidxCandidate[]
-}
-
 const DEFAULT_LIMIT = 50
 const DEFAULT_QUERY_CONCURRENCY = 8
 
 export class DidxQueryService {
   constructor(
     private readonly dictionaries: readonly EnabledDidxIndex[],
-    private readonly wordForms: WordFormLookup,
     private readonly queryConcurrency = DEFAULT_QUERY_CONCURRENCY
   ) {
     if (!Number.isSafeInteger(queryConcurrency) || queryConcurrency < 1) {
@@ -125,50 +106,6 @@ export class DidxQueryService {
     )
   }
 
-  async lookup(query: string, limit = DEFAULT_LIMIT): Promise<DidxLookupResult> {
-    limit = boundedLimit(limit)
-    if (isSupportedWildcardPattern(query)) {
-      const wildcard = await this.candidate(query, limit)
-      return { query, exact: [], relatedForms: [], loose: [], suggestions: [], wildcard }
-    }
-
-    const exactPromise = this.queryEach((index) => index.exact(query))
-    const loosePromise = this.queryEach((index) => index.loose(query, limit), limit)
-    const relatedFormsPromise = Promise.all(
-      this.wordForms
-        .getBaseForms(query)
-        .filter((form) => form.trim().toLowerCase() !== query.trim().toLowerCase())
-        .map(async (form) => ({
-          form,
-          matches: await this.queryEach((index) => index.exact(form))
-        }))
-    )
-
-    const [exact, loose, relatedForms] = await Promise.all([
-      exactPromise,
-      loosePromise,
-      relatedFormsPromise
-    ])
-    let suggestions: DidxCandidate[] = []
-    if (exact.length === 0) {
-      const prefix = await this.queryEach((index) => index.prefix(query, limit))
-      suggestions = this.mergeCandidates(prefix, limit, query)
-      if (suggestions.length === 0) {
-        const fuzzy = await this.queryEach((index) => index.fuzzy(query, undefined, limit))
-        suggestions = this.mergeFuzzyCandidates(fuzzy, limit, query)
-      }
-    }
-
-    return {
-      query,
-      exact,
-      relatedForms: relatedForms.filter(({ matches }) => matches.length > 0),
-      loose,
-      suggestions,
-      wildcard: []
-    }
-  }
-
   private async normalCandidates(query: string, limit: number): Promise<DictionaryDidxMatch[]> {
     return this.queryEach(async (index) => {
       const [exact, loose, prefix] = await Promise.all([
@@ -181,8 +118,7 @@ export class DidxQueryService {
   }
 
   private async queryEach(
-    query: (index: DidxIndex) => Promise<DidxMatch[]>,
-    limit?: number
+    query: (index: DidxIndex) => Promise<DidxMatch[]>
   ): Promise<DictionaryDidxMatch[]> {
     const groups = await mapWithConcurrency(
       this.dictionaries,
@@ -190,8 +126,7 @@ export class DidxQueryService {
       async ({ dictionaryId, index }) =>
         (await query(index)).map((match) => ({ ...match, dictionaryId }))
     )
-    const matches = groups.flat()
-    return limit === undefined ? matches : matches.slice(0, limit)
+    return groups.flat()
   }
 }
 

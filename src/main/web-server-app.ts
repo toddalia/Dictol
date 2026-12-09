@@ -483,7 +483,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     if (scope.dictionaries.length === 0) return c.json({ items: [] })
 
     const activeIndexes = await acquireActiveIndexes(scope.dictionaries)
-    const service = new DidxQueryService(activeIndexes, { getBaseForms: () => [] }, 8)
+    const service = new DidxQueryService(activeIndexes)
     const matches = await service.candidate(query, limit)
     return c.json({
       items: matches.map((match) => ({
@@ -504,7 +504,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     if (scope.dictionaries.length === 0) return c.json({ entry: null })
 
     const activeIndexes = await acquireActiveIndexes(scope.dictionaries)
-    const service = new DidxQueryService(activeIndexes, { getBaseForms: () => [] }, 8)
+    const service = new DidxQueryService(activeIndexes)
     const exact = await service.exact(term)
     if (exact.length === 0) return c.json({ entry: null })
 

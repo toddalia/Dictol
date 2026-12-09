@@ -32,7 +32,7 @@ SearchPanel
 
 每个词典的 DIDX 由 `DictionaryIndexManager` 懒加载并缓存。多词典查询使用有界并发，结果在 Node 层按全局优先级归并、去重并截取最终数量。
 
-通配符查询直接使用 DIDX `wildcard`；词形变化由 `WordFormService` 提供原型，再对 DIDX 执行 exact。
+通配符候选查询直接使用 DIDX `wildcard`。
 
 ## 精确查找
 
@@ -44,7 +44,7 @@ SearchResultPage / selection toolbar
                  └─ 返回命中的 dictionaryId
 ```
 
-拼写不完全命中时，查询服务会继续执行 prefix，再执行 fuzzy，并将结果作为建议返回，不会自动替换用户输入。
+精确查询返回匹配的词头和词典列表。正文由后续的协议请求加载。
 
 ## 正文加载
 

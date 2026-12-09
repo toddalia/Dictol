@@ -1211,7 +1211,7 @@ export class DBService {
 
     const { indexes } = await this.acquireScopedSearchDictionaries(groupId, onUnavailable)
     if (indexes.length === 0) return []
-    const service = new DidxQueryService(indexes, { getBaseForms: () => [] }, 8)
+    const service = new DidxQueryService(indexes)
     return service.candidate(query, limit).then((matches) =>
       matches.map((match) => ({
         word: match.keyText,
@@ -1232,7 +1232,7 @@ export class DBService {
     const { dictionaries: scopedDictionaries, indexes } =
       await this.acquireScopedSearchDictionaries(groupId, onUnavailable)
     if (indexes.length === 0) return null
-    const service = new DidxQueryService(indexes, { getBaseForms: () => [] }, 8)
+    const service = new DidxQueryService(indexes)
     const exact = await service.exact(query)
     if (exact.length === 0) return null
 
