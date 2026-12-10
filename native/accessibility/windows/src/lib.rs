@@ -156,7 +156,6 @@ pub struct EditableSelectionAnchor {
 pub struct EditableSelectionCapture {
     pub session_id: String,
     pub text: String,
-    pub selected_whole_field: bool,
     pub anchor: Option<EditableSelectionAnchor>,
     pub program_name: Option<String>,
 }
@@ -185,7 +184,6 @@ impl Task for CaptureEditableSelectionTask {
             result: output.result.map(|item| EditableSelectionCapture {
                 session_id: item.session_id,
                 text: item.text,
-                selected_whole_field: item.selected_whole_field,
                 anchor: item.anchor.map(|a| EditableSelectionAnchor {
                     x: a.x,
                     y: a.y,

@@ -46,7 +46,7 @@ export type EditableSelectionFailure =
   | 'write-failed'
   | 'session-invalid'
 
-export type EditableSelectionReplaceStatus = 'confirmed' | 'unconfirmed' | 'rejected'
+export type EditableSelectionReplaceStatus = 'confirmed' | 'rejected'
 
 export interface EditableSelectionAnchor {
   x: number
@@ -58,7 +58,6 @@ export interface EditableSelectionAnchor {
 export interface EditableSelectionCapture {
   sessionId: string
   text: string
-  selectedWholeField: boolean
   anchor?: EditableSelectionAnchor
   programName?: string
 }
@@ -85,10 +84,10 @@ export declare function readAccessibleText(
   includeContext?: boolean
 ): Promise<AccessibleLookup>
 
-/** Capture editable field selection (auto-selecting whole non-empty field when caret has no selection). */
+/** Capture the currently selected text from the active foreground window for in-place replacement. */
 export declare function captureEditableSelection(): Promise<EditableSelectionCaptureResult>
 
-/** Replace the previously captured editable selection after re-verifying focus, control, and content. */
+/** Replace the previously captured selection via native paste after re-verifying the target window and clipboard lease. */
 export declare function replaceEditableSelection(
   sessionId: string,
   translatedText: string

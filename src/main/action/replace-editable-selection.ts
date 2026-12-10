@@ -9,9 +9,7 @@ import {
 } from '../accessibility/editable-replacement'
 import { OcrStatusWindow } from '../ocr/ocr-status-window'
 
-const UNCONFIRMED_MESSAGE = '已发送替换，但无法确认写入结果，请检查当前输入框'
 const ERROR_DISPLAY_MS = 2200
-const UNCONFIRMED_DISPLAY_MS = 2600
 
 export type StatusWindowLike = {
   showProgress(anchor: Point | Rectangle, message?: string): Promise<void>
@@ -40,15 +38,14 @@ export function formatEditableReplacementFailure(failure?: EditableSelectionFail
     case 'multi-selection':
       return '暂不支持同时替换多段选区'
     case 'empty':
-      return '没有可翻译的文字'
+    case 'selection-unavailable':
+      return '请先选中要替换的文字'
     case 'too-long':
       return `选中文本超出长度限制（最多 ${TRANSLATION_MAX_TEXT_LENGTH} 字符）`
-    case 'selection-unavailable':
-      return '无法确认当前文本框的选区，已停止替换'
     case 'unreadable':
-      return '无法可靠读取当前文本框内容'
+      return '无法可靠读取当前选中内容'
     case 'focus-changed':
-      return '前台应用已切换，已停止替换'
+      return '前台窗口已切换，已停止替换'
     case 'control-changed':
       return '焦点输入框已变化，已停止替换'
     case 'content-changed':
@@ -202,7 +199,11 @@ export class ReplaceEditableSelectionAction {
     } catch {
       this.writing = false
       this.clearRun(currentRun)
-      this.status.showMessage(anchor, UNCONFIRMED_MESSAGE, UNCONFIRMED_DISPLAY_MS)
+      this.status.showMessage(
+        anchor,
+        formatEditableReplacementFailure('write-failed'),
+        ERROR_DISPLAY_MS
+      )
       return
     }
 
@@ -211,10 +212,6 @@ export class ReplaceEditableSelectionAction {
 
     if (replaceResult.status === 'confirmed') {
       this.status.close()
-      return
-    }
-    if (replaceResult.status === 'unconfirmed') {
-      this.status.showMessage(anchor, UNCONFIRMED_MESSAGE, UNCONFIRMED_DISPLAY_MS)
       return
     }
     this.status.showMessage(

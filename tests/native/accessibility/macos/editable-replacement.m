@@ -3,84 +3,43 @@
 #include <assert.h>
 #include <stdio.h>
 
-static void test_content_resolution(void) {
-    NSString *failure = nil;
-
-    // Empty character count -> empty
-    assert(dictol_resolve_editable_content(@"Placeholder", @(0), @"Placeholder", nil, &failure) == nil);
-    assert([failure isEqualToString:@"empty"]);
-
-    // Placeholder matching value without character count -> empty
-    failure = nil;
-    assert(dictol_resolve_editable_content(@"Type here...", nil, @"Type here...", nil, &failure) == nil);
-    assert([failure isEqualToString:@"empty"]);
-
-    // Real document text overrides placeholder value
-    failure = nil;
-    NSString *resolved = dictol_resolve_editable_content(@"Type here...", @(5), @"Type here...", @"Hello", &failure);
-    assert([resolved isEqualToString:@"Hello"]);
-    assert(failure == nil);
-
-    // Whitespace-only content -> empty
-    failure = nil;
-    assert(dictol_resolve_editable_content(@"   \n\t ", @(6), nil, @"   \n\t ", &failure) == nil);
-    assert([failure isEqualToString:@"empty"]);
-
-    // Positive count with empty string -> unreadable
-    failure = nil;
-    assert(dictol_resolve_editable_content(@"", @(4), nil, nil, &failure) == nil);
-    assert([failure isEqualToString:@"unreadable"]);
-
-    // Negative count -> unreadable
-    failure = nil;
-    assert(dictol_resolve_editable_content(@"Hello", @(-1), nil, nil, &failure) == nil);
-    assert([failure isEqualToString:@"unreadable"]);
+static void test_clean_selected_text(void) {
+    assert([dictol_clean_selected_text(nil) isEqualToString:@""]);
+    assert([dictol_clean_selected_text(@"") isEqualToString:@""]);
+    assert([dictol_clean_selected_text(@"  Hello 世界  ") isEqualToString:@"  Hello 世界  "]);
+    assert([dictol_clean_selected_text(@"Hello \uFFFCworld\uFFFC!") isEqualToString:@"Hello world!"]);
+    assert(trim_whitespace(dictol_clean_selected_text(@"\uFFFC   \n\t ")).length == 0);
 }
 
-static void test_write_verification(void) {
-    // 1. Whole-field verification matches currentValue or currentDocument with CRLF/Unicode normalization
-    assert(dictol_verify_replacement_write(@"caf\u00e9\nworld", @"Hello world", NSMakeRange(0, 11),
-                                           YES, @"cafe\u0301\r\nworld", nil, nil, nil, -1, -1));
-    assert(dictol_verify_replacement_write(@"你好世界", @"Hello world", NSMakeRange(0, 11),
-                                           YES, @"  你好世界\n", nil, nil, nil, -1, -1));
-    assert(dictol_verify_replacement_write(@"你好世界", @"Hello world", NSMakeRange(0, 11),
-                                           YES, @"stale", @"你好世界", nil, nil, -1, -1));
-    assert(!dictol_verify_replacement_write(@"你好世界", @"Hello world", NSMakeRange(0, 11),
-                                            YES, @"Hello world", @"Hello world", nil, nil, -1, -1));
+static void test_monaco_empty_selection_detection(void) {
+    NSData *utf8True = [@"{\"version\":1,\"isFromEmptySelection\":true,\"mode\":\"ts\"}"
+        dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *utf8SpacedTrue = [@"{\"version\":1,\"isFromEmptySelection\": true}"
+        dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *utf8False = [@"{\"version\":1,\"isFromEmptySelection\":false}"
+        dataUsingEncoding:NSUTF8StringEncoding];
 
-    // 2. Partial replacement verifies exact concatenated document
-    assert(dictol_verify_replacement_write(@"世界", @"Hello world!", NSMakeRange(6, 5),
-                                           NO, @"Hello 世界!", nil, nil, nil, -1, -1));
-    assert(!dictol_verify_replacement_write(@"世界", @"Hello world!", NSMakeRange(6, 5),
-                                            NO, @"Hello world!", nil, nil, nil, -1, -1));
+    assert(dictol_data_indicates_empty_selection_copy(utf8True));
+    assert(dictol_data_indicates_empty_selection_copy(utf8SpacedTrue));
+    assert(!dictol_data_indicates_empty_selection_copy(utf8False));
+    assert(!dictol_data_indicates_empty_selection_copy(nil));
 
-    // 3. Regression: translated prefix of original selection ("Testing" -> "Test") must NOT falsely verify
-    assert(!dictol_verify_replacement_write(@"Test", @"Testing", NSMakeRange(0, 7),
-                                            NO, @"Testing", @"Testing", nil, nil, 7, 7));
-    assert(dictol_verify_replacement_write(@"Test", @"Testing", NSMakeRange(0, 7),
-                                           NO, @"Test", nil, nil, nil, 7, 4));
+    // Simulate Chromium org.chromium.web-custom-data binary Pickle with UTF-16LE payload
+    NSMutableData *chromiumPickle = [NSMutableData dataWithBytes:"\x24\x00\x00\x00" length:4];
+    NSData *utf16True = [@"{\"isFromEmptySelection\":true}"
+        dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+    [chromiumPickle appendData:utf16True];
+    assert(dictol_data_indicates_empty_selection_copy(chromiumPickle));
 
-    // 4. Regression: nearby text already containing translation ("Hello 你好" -> "你好") must NOT falsely verify
-    assert(!dictol_verify_replacement_write(@"你好", @"Hello 你好", NSMakeRange(0, 5),
-                                            NO, @"Hello 你好", nil, nil, nil, 8, 8));
-    assert(dictol_verify_replacement_write(@"你好", @"Hello 你好", NSMakeRange(0, 5),
-                                           NO, @"你好 你好", nil, nil, nil, 8, 5));
-
-    // 5. Huge-document fallback requires BOTH expected character count AND surrounding window match
-    assert(dictol_verify_replacement_write(@"Test", @"prefix Testing suffix", NSMakeRange(7, 7),
-                                           NO, nil, nil, @"prefix Test suffix", @"prefix Test suffix",
-                                           21, 18));
-    assert(!dictol_verify_replacement_write(@"Test", @"prefix Testing suffix", NSMakeRange(7, 7),
-                                            NO, nil, nil, @"prefix Test suffix", @"prefix Test suffix",
-                                            21, 21));
-
-    // 6. Empty translated text never verifies
-    assert(!dictol_verify_replacement_write(@"   ", @"Hello", NSMakeRange(0, 5),
-                                            YES, @"   ", nil, nil, nil, -1, -1));
+    NSMutableData *chromiumPickleFalse = [NSMutableData dataWithBytes:"\x24\x00\x00\x00" length:4];
+    NSData *utf16False = [@"{\"isFromEmptySelection\":false}"
+        dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+    [chromiumPickleFalse appendData:utf16False];
+    assert(!dictol_data_indicates_empty_selection_copy(chromiumPickleFalse));
 }
 
-static void test_pasteboard_backup_fail_closed(void) {
-    // Empty pasteboard succeeds with empty items
+static void test_pasteboard_tolerant_backup_and_transient_markers(void) {
+    // 1. Empty pasteboard succeeds with empty items
     DictolPasteboardSnapshot *emptySnap = [DictolPasteboardSnapshot
         captureFromItems:@[]
               typesBlock:^NSArray<NSPasteboardType> *(id item) { return @[]; }
@@ -88,63 +47,76 @@ static void test_pasteboard_backup_fail_closed(void) {
     assert(emptySnap != nil);
     assert(emptySnap.items.count == 0);
 
-    // Item with 2 formats where both resolve succeeds
-    NSDictionary *completeItem = @{
-        NSPasteboardTypeString: [@"hello" dataUsingEncoding:NSUTF8StringEncoding],
-        NSPasteboardTypeRTF: [@"{\\rtf1 hi}" dataUsingEncoding:NSUTF8StringEncoding]
-    };
-    DictolPasteboardSnapshot *okSnap = [DictolPasteboardSnapshot
-        captureFromItems:@[completeItem]
-              typesBlock:^NSArray<NSPasteboardType> *(id item) { return [item allKeys]; }
-               dataBlock:^NSData *(id item, NSPasteboardType type) { return item[type]; }];
-    assert(okSnap != nil);
-    assert(okSnap.items.count == 1);
-    assert(okSnap.items[0].count == 2);
-
-    // Regression: item declaring 2 formats where 1 returns nil MUST fail closed (return nil)
-    NSArray<NSPasteboardType> *twoTypes = @[NSPasteboardTypeString, NSPasteboardTypeHTML];
-    DictolPasteboardSnapshot *incompleteSnap = [DictolPasteboardSnapshot
-        captureFromItems:@[@"stub-item"]
-              typesBlock:^NSArray<NSPasteboardType> *(id item) { return twoTypes; }
+    // 2. Item declaring promised/lazy UTI returning nil alongside valid UTF-8/RTF formats MUST succeed
+    //    and retain all readable formats (Apple Pages / Finder / Chrome compatibility).
+    NSArray<NSPasteboardType> *mixedTypes = @[
+        NSPasteboardTypeString,
+        @"com.apple.iWork.TSPNativeData",
+        NSPasteboardTypeRTF
+    ];
+    DictolPasteboardSnapshot *mixedSnap = [DictolPasteboardSnapshot
+        captureFromItems:@[@"mixed-item", @"promised-only-item"]
+              typesBlock:^NSArray<NSPasteboardType> *(id item) {
+                  if ([item isEqual:@"promised-only-item"]) {
+                      return @[@"dyn.promised-only"];
+                  }
+                  return mixedTypes;
+              }
                dataBlock:^NSData *(id item, NSPasteboardType type) {
+                   if ([item isEqual:@"promised-only-item"]) return nil;
                    if ([type isEqualToString:NSPasteboardTypeString]) {
                        return [@"hello" dataUsingEncoding:NSUTF8StringEncoding];
                    }
-                   return nil;
+                   if ([type isEqualToString:NSPasteboardTypeRTF]) {
+                       return [@"{\\rtf1 hi}" dataUsingEncoding:NSUTF8StringEncoding];
+                   }
+                   return nil; // promised iWork format returns nil out-of-process
                }];
-    assert(incompleteSnap == nil);
-}
+    assert(mixedSnap != nil);
+    assert(mixedSnap.items.count == 1);
+    assert(mixedSnap.items[0].count == 2);
+    assert(mixedSnap.items[0][NSPasteboardTypeString] != nil);
+    assert(mixedSnap.items[0][NSPasteboardTypeRTF] != nil);
 
-static void test_snapshot_matching(void) {
-    DictolEditableSnapshot *a = [DictolEditableSnapshot new];
-    a.value = @"Hello 世界";
-    a.range = NSMakeRange(6, 2);
-    a.selectedText = @"世界";
-    a.usesTextMarkers = NO;
+    // 3. Oversized payload exceeding 32MB safety cap still returns nil
+    NSData *oversized = [NSMutableData dataWithLength:DICTOL_MAX_PASTEBOARD_BACKUP_BYTES + 1];
+    DictolPasteboardSnapshot *hugeSnap = [DictolPasteboardSnapshot
+        captureFromItems:@[@"huge"]
+              typesBlock:^NSArray<NSPasteboardType> *(id item) { return @[NSPasteboardTypeTIFF]; }
+               dataBlock:^NSData *(id item, NSPasteboardType type) { return oversized; }];
+    assert(hugeSnap == nil);
 
-    DictolEditableSnapshot *b = [DictolEditableSnapshot new];
-    b.value = @"Hello 世界";
-    b.range = NSMakeRange(6, 2);
-    b.selectedText = @"世界";
-    b.usesTextMarkers = NO;
+    // 4. Isolated private NSPasteboard round-trip: transient markers & lease-guarded restore
+    NSPasteboard *uniquePb = [NSPasteboard pasteboardWithUniqueName];
+    if (uniquePb) {
+        [uniquePb clearContents];
+        [uniquePb setString:@"original-clip" forType:NSPasteboardTypeString];
+        DictolPasteboardSnapshot *liveBackup = [DictolPasteboardSnapshot captureFromPasteboard:uniquePb];
+        assert(liveBackup != nil);
 
-    assert([a matchesSnapshot:b]);
-    assert([[a effectiveText] isEqualToString:@"世界"]);
+        NSInteger lease = [DictolPasteboardSnapshot writeTransientText:@"译文内容" toPasteboard:uniquePb];
+        assert(lease >= 0);
+        assert([[uniquePb stringForType:NSPasteboardTypeString] isEqualToString:@"译文内容"]);
+        assert([uniquePb.types containsObject:DICTOL_PASTEBOARD_TRANSIENT_TYPE]);
+        assert([uniquePb.types containsObject:DICTOL_PASTEBOARD_AUTOGENERATED_TYPE]);
 
-    b.range = NSMakeRange(0, 5);
-    assert(![a matchesSnapshot:b]);
+        // Mismatched lease must NOT overwrite newer clipboard content
+        assert(![liveBackup restoreToPasteboard:uniquePb ifUnchangedSince:lease - 1]);
+        assert([[uniquePb stringForType:NSPasteboardTypeString] isEqualToString:@"译文内容"]);
 
-    b.range = NSMakeRange(6, 2);
-    b.value = @"Hello 世界!";
-    assert(![a matchesSnapshot:b]);
+        // Matching lease restores original clipboard cleanly without transient markers
+        assert([liveBackup restoreToPasteboard:uniquePb ifUnchangedSince:lease]);
+        assert([[uniquePb stringForType:NSPasteboardTypeString] isEqualToString:@"original-clip"]);
+        assert(![uniquePb.types containsObject:DICTOL_PASTEBOARD_TRANSIENT_TYPE]);
+        [uniquePb releaseGlobally];
+    }
 }
 
 int main(void) {
     @autoreleasepool {
-        test_content_resolution();
-        test_write_verification();
-        test_pasteboard_backup_fail_closed();
-        test_snapshot_matching();
+        test_clean_selected_text();
+        test_monaco_empty_selection_detection();
+        test_pasteboard_tolerant_backup_and_transient_markers();
         printf("macOS editable-replacement native tests passed\n");
     }
     return 0;

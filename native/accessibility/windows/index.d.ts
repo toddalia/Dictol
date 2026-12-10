@@ -37,7 +37,6 @@ export interface EditableSelectionAnchor {
 export interface EditableSelectionCapture {
   sessionId: string
   text: string
-  selectedWholeField: boolean
   anchor?: EditableSelectionAnchor
   programName?: string
 }

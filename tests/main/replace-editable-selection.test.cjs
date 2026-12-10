@@ -111,7 +111,6 @@ test('ReplaceEditableSelectionAction: happy path confirms write, routes zh->en, 
           result: {
             sessionId: 'sess-1',
             text: '你好世界',
-            selectedWholeField: true,
             anchor: { x: 100, y: 200, width: 80, height: 24 }
           }
         }),
@@ -133,7 +132,7 @@ test('ReplaceEditableSelectionAction: happy path confirms write, routes zh->en, 
   assert.equal(statusWindow.events.at(-1).type, 'close')
 })
 
-test('ReplaceEditableSelectionAction: handles unconfirmed without retrying, and rejected/capture errors cleanly', async () => {
+test('ReplaceEditableSelectionAction: prompts to select text when empty and handles rejected/capture/write errors cleanly', async () => {
   const { ReplaceEditableSelectionAction } = loadBundle(
     (await actionBundle).outputFiles[0].text,
     path.join(root, 'src/main/action/replace-editable-selection.ts'),
@@ -144,7 +143,42 @@ test('ReplaceEditableSelectionAction: handles unconfirmed without retrying, and 
     }
   )
 
-  // 1. unconfirmed write: single replace call, truthful prompt, no retry
+  // 1. no selection (empty): prompts user to select text first without calling translationService
+  const statusEmpty = createFakeStatusWindow()
+  let emptyTranslated = false
+  const actionEmpty = new ReplaceEditableSelectionAction(
+    {
+      appConfig: {
+        load: () => ({
+          translation: { targetLanguage: 'zh', secondaryTargetLanguage: 'en', providers: [] }
+        })
+      },
+      translationService: {
+        translateWithFallback: async () => {
+          emptyTranslated = true
+          return { text: '注释', providerId: 'p1', providerName: 'P1' }
+        }
+      }
+    },
+    {
+      statusWindow: statusEmpty,
+      getCursorPoint: () => ({ x: 10, y: 20 }),
+      platform: {
+        captureEditableSelection: async () => ({ failure: 'empty' }),
+        replaceEditableSelection: async () => ({ status: 'confirmed' }),
+        releaseEditableSelection: async () => {}
+      }
+    }
+  )
+
+  await actionEmpty.trigger()
+  assert.equal(emptyTranslated, false)
+  assert.equal(
+    statusEmpty.events.filter((e) => e.type === 'message').at(-1).message,
+    '请先选中要替换的文字'
+  )
+
+  // 2. focus-changed rejection during replace: reports window switch cleanly
   const status1 = createFakeStatusWindow()
   let replaceCount = 0
   const action1 = new ReplaceEditableSelectionAction(
@@ -163,11 +197,11 @@ test('ReplaceEditableSelectionAction: handles unconfirmed without retrying, and 
       getCursorPoint: () => ({ x: 10, y: 20 }),
       platform: {
         captureEditableSelection: async () => ({
-          result: { sessionId: 's1', text: 'annotation', selectedWholeField: false }
+          result: { sessionId: 's1', text: 'annotation' }
         }),
         replaceEditableSelection: async () => {
           replaceCount++
-          return { status: 'unconfirmed', failure: 'write-failed' }
+          return { status: 'rejected', failure: 'focus-changed' }
         },
         releaseEditableSelection: async () => {}
       }
@@ -177,7 +211,7 @@ test('ReplaceEditableSelectionAction: handles unconfirmed without retrying, and 
   await action1.trigger()
   assert.equal(replaceCount, 1)
   const lastMsg1 = status1.events.filter((e) => e.type === 'message').at(-1)
-  assert.equal(lastMsg1.message, '已发送替换，但无法确认写入结果，请检查当前输入框')
+  assert.equal(lastMsg1.message, '前台窗口已切换，已停止替换')
 
   // 2. elevated-target capture failure: never calls translationService
   const status2 = createFakeStatusWindow()
@@ -232,7 +266,7 @@ test('ReplaceEditableSelectionAction: handles unconfirmed without retrying, and 
       getCursorPoint: () => ({ x: 10, y: 20 }),
       platform: {
         captureEditableSelection: async () => ({
-          result: { sessionId: 's3', text: 'hello', selectedWholeField: false }
+          result: { sessionId: 's3', text: 'hello' }
         }),
         replaceEditableSelection: async () => ({
           status: 'rejected',
@@ -296,8 +330,7 @@ test('ReplaceEditableSelectionAction: cancels previous run on re-trigger and ign
           return {
             result: {
               sessionId: `sess-${captureSeq}`,
-              text: captureSeq === 1 ? 'first' : 'second',
-              selectedWholeField: false
+              text: captureSeq === 1 ? 'first' : 'second'
             }
           }
         },
@@ -576,7 +609,7 @@ test('ReplaceEditableSelectionAction: serializes captures so an earlier slow cap
       }
       nativeSlot = id
       inFlightCaptures--
-      return { result: { sessionId: id, text: `hello ${captureCount}`, selectedWholeField: false } }
+      return { result: { sessionId: id, text: `hello ${captureCount}` } }
     },
     replaceEditableSelection: async (sessionId, text) => {
       if (nativeSlot !== sessionId) {
