@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
       () => panel.attachLiquidGlass(Buffer.alloc(8), { clipContent: 'yes' }),
       /clipContent/
     )
-    assert.throws(() => panel.showSelectionPanel(1, false), /panel id/)
+    assert.throws(() => panel.showSelectionPanel(1), /panel id/)
     assert.throws(() => panel.selectionPanelState(0), { code: 'ERR_PANEL_UNAVAILABLE' })
     const glassSupported = panel.isLiquidGlassSupported()
     assert.equal(typeof glassSupported, 'boolean')
@@ -137,9 +137,9 @@ app.whenReady().then(async () => {
       await tick()
       assert.ifError(callbackError)
       assert.equal(geometryEvents, settledGeometryEvents, 'Geometry notifications must settle')
-      panel.showSelectionPanel(0, false)
-      panel.showSelectionPanel(0, false)
-      assert.equal(panel.selectionPanelState(0) & 1, 1)
+      panel.showSelectionPanel(0)
+      panel.showSelectionPanel(0)
+      assert.equal(panel.selectionPanelState(0), 1)
       await tick()
       panel.hideSelectionPanel(0)
       panel.hideSelectionPanel(0)

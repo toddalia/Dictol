@@ -12,8 +12,6 @@ typedef enum {
   kPanelEventHide,
   kPanelEventResize,
   kPanelEventMove,
-  kPanelEventFocus,
-  kPanelEventBlur,
   kPanelEventResizeEnd,
 } DictolPanelEvent;
 
@@ -62,7 +60,7 @@ DictolPanelStatus dictol_panel_create(int panelId, void *view, bool resizable, b
                                      DictolPanelNotify notify);
 DictolPanelStatus dictol_panel_destroy(int panelId);
 // Show and hide events report visibility transitions.
-DictolPanelStatus dictol_panel_show(int panelId, bool focus);
+DictolPanelStatus dictol_panel_show(int panelId);
 DictolPanelStatus dictol_panel_hide(int panelId);
 // Returns when AppKit finishes tracking the menu. On success, selected is
 // true if the item's action was chosen or false if the menu was dismissed.

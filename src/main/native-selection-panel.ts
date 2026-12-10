@@ -19,7 +19,7 @@ import {
 } from '@dictol/macos-native'
 
 export type SelectionPanelId = 'toolbar'
-type NativePanelEvent = 'show' | 'hide' | 'resize' | 'resize-end' | 'move' | 'focus' | 'blur'
+type NativePanelEvent = 'show' | 'hide' | 'resize' | 'resize-end' | 'move'
 
 const PANEL_IDS: Record<SelectionPanelId, number> = { toolbar: 0 }
 
@@ -49,10 +49,8 @@ export class NativeSelectionPanel extends EventEmitter {
         this.emit(event)
       }
     )
-    // Chromium's WebContentsView still belongs to this hidden BrowserWindow.
-    // Prevent focus requests routed through that owner from making Electron's
-    // hidden NSWindow key; the reparented NSPanel remains independently keyable
-    // and is the only native window that should receive user interaction.
+    // Chromium can route focus requests through the hidden BrowserWindow that
+    // owns its WebContents. Keep that window unfocusable too.
     host.setFocusable(false)
     host.hide()
     host.once('closed', this.handleHostClosed)
@@ -115,15 +113,11 @@ export class NativeSelectionPanel extends EventEmitter {
   }
 
   show(): void {
-    if (!this.isDestroyed()) showSelectionPanel(PANEL_IDS[this.panelId], false)
+    if (!this.isDestroyed()) showSelectionPanel(PANEL_IDS[this.panelId])
   }
 
   showInactive(): void {
     this.show()
-  }
-
-  focus(): void {
-    if (!this.isDestroyed()) showSelectionPanel(PANEL_IDS[this.panelId], true)
   }
 
   hide(): void {
@@ -177,8 +171,6 @@ function isNativePanelEvent(value: string): value is NativePanelEvent {
     value === 'hide' ||
     value === 'resize' ||
     value === 'resize-end' ||
-    value === 'move' ||
-    value === 'focus' ||
-    value === 'blur'
+    value === 'move'
   )
 }

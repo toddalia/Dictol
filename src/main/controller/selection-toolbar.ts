@@ -58,7 +58,6 @@ export class SelectionToolbarController extends BaseController {
   }
 
   private currentCapture: CapturedSelection | undefined
-  private currentContext: Promise<OcrSelection | undefined> = Promise.resolve(undefined)
   private pendingLookup: CapturedSelection | undefined
   private pendingToolbarCapture: CapturedSelection | undefined
   private anchor: SelectionAnchor | undefined
@@ -72,7 +71,8 @@ export class SelectionToolbarController extends BaseController {
   private inactivityTimer: ReturnType<typeof setTimeout> | undefined
   private nativeMenu: Menu | undefined
   private nativeMenuOpen = false
-  private toolbarDismissSubscriptions: Array<() => void> = []
+  private lookupKeyDownUnsubscribe: (() => void) | undefined
+  private mouseWheelUnsubscribe: (() => void) | undefined
   private globalMouseDownUnsubscribe: (() => void) | undefined
 
   private get explanation(): SelectionExplanationAction {
@@ -80,14 +80,13 @@ export class SelectionToolbarController extends BaseController {
   }
 
   override mount(): void {
-    this.explanation.setOnVisibilityChange(this.refreshDismissSubscription)
+    this.explanation.setOnVisibilityChange(this.refreshDismissSubscriptions)
     this.explanation.setOnCursorLookup(() => {
       this.cancelPendingLookup()
       this.currentCapture = undefined
-      this.currentContext = Promise.resolve(undefined)
       this.hideToolbar()
     })
-    this.translation.setOnVisibilityChange(this.refreshDismissSubscription)
+    this.translation.setOnVisibilityChange(this.refreshDismissSubscriptions)
     this.runtime.selectionHookService.onSelection(this.handleSelection)
     this.runtime.selectionHookService.onSelectionUnavailable(() => this.cancelPendingLookup())
     ipcMain.on('selection-toolbar:lookup-in-main', this.lookupInMain)
@@ -114,9 +113,6 @@ export class SelectionToolbarController extends BaseController {
 
     if (capture.source === 'shortcut') {
       this.cancelPendingLookup()
-      this.currentCapture = capture
-      this.currentContext = this.readSelectionContext(capture)
-      this.anchor = toDisplayAnchor(capture)
       void this.explainSelection(capture)
       return
     }
@@ -131,7 +127,6 @@ export class SelectionToolbarController extends BaseController {
 
     this.cancelPendingLookup()
     this.currentCapture = capture
-    this.currentContext = this.readSelectionContext(capture)
     this.pendingToolbarCapture = capture
     this.anchor = toDisplayAnchor(capture)
 
@@ -139,7 +134,6 @@ export class SelectionToolbarController extends BaseController {
     const toolbarSize = this.syncToolbarSize(window)
     this.positionToolbar(window, toolbarSize)
     if (this.toolbarLoaded) this.showPendingToolbar(window)
-    this.explanation.prewarmExplanationWindow()
   }
 
   private readonly handleGlobalMouseDown: MouseDownListener = (event): void => {
@@ -149,10 +143,9 @@ export class SelectionToolbarController extends BaseController {
     this.hideSelectionWindowsOutside(point)
   }
 
-  private readonly handleGlobalKeyDown: KeyDownListener = (): void => {
+  private readonly handleLookupKeyDown: KeyDownListener = (): void => {
     if (this.nativeMenu || this.nativeMenuOpen) return
     this.cancelPendingLookup()
-    this.hideToolbar()
   }
 
   private readonly handleMouseWheel: MouseWheelListener = (): void => {
@@ -163,21 +156,23 @@ export class SelectionToolbarController extends BaseController {
   }
 
   private readonly explain = (event: IpcMainEvent): void => {
-    if (!this.acceptsToolbarSender(event) || !this.currentCapture) return
+    if (!this.acceptsToolbarSender(event) || !this.toolbarVisible || !this.currentCapture) return
     void this.explainSelection(this.currentCapture)
   }
 
   private async explainSelection(capture: CapturedSelection): Promise<void> {
-    const context = this.currentContext
+    this.currentCapture = undefined
     this.hideToolbar()
     this.pendingLookup = capture
-    this.subscribeToolbarDismissEvents()
-    this.refreshDismissSubscription()
+    this.lookupKeyDownUnsubscribe = this.runtime.selectionHookService.onKeyDown(
+      this.handleLookupKeyDown
+    )
+    this.refreshDismissSubscriptions()
     try {
       await this.explanation.lookupSelection(
         capture.selection.text.trim(),
         toDisplayAnchor(capture),
-        context,
+        this.readSelectionContext(capture),
         () => {
           const current = this.pendingLookup === capture
           if (current) this.cancelPendingLookup()
@@ -192,8 +187,9 @@ export class SelectionToolbarController extends BaseController {
   private cancelPendingLookup(): void {
     if (!this.pendingLookup) return
     this.pendingLookup = undefined
-    if (!this.toolbarVisible) this.unsubscribeToolbarDismissEvents()
-    this.refreshDismissSubscription()
+    this.lookupKeyDownUnsubscribe?.()
+    this.lookupKeyDownUnsubscribe = undefined
+    this.refreshDismissSubscriptions()
   }
 
   private readSelectionContext(capture: CapturedSelection): Promise<OcrSelection | undefined> {
@@ -393,7 +389,6 @@ export class SelectionToolbarController extends BaseController {
       this.toolbarWebContentsId = undefined
       this.toolbarLoaded = false
       this.currentCapture = undefined
-      this.currentContext = Promise.resolve(undefined)
       this.handleToolbarHidden()
     })
     window.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -444,8 +439,7 @@ export class SelectionToolbarController extends BaseController {
 
   private completeToolbarShow(): void {
     this.toolbarVisible = true
-    this.subscribeToolbarDismissEvents()
-    this.refreshDismissSubscription()
+    this.refreshDismissSubscriptions()
     this.scheduleToolbarAutoHide()
   }
 
@@ -474,47 +468,30 @@ export class SelectionToolbarController extends BaseController {
     this.inactivityTimer = undefined
   }
 
-  // 任意按键，滚轮会关闭toolbar
-  private subscribeToolbarDismissEvents(): void {
-    if (this.toolbarDismissSubscriptions.length > 0) return
-    const selectionHook = this.runtime.selectionHookService
-    this.toolbarDismissSubscriptions = [
-      selectionHook.onKeyDown(this.handleGlobalKeyDown),
-      selectionHook.onMouseWheel(this.handleMouseWheel)
-    ]
-  }
-
-  private unsubscribeToolbarDismissEvents(): void {
-    this.toolbarDismissSubscriptions.forEach((unsubscribe) => unsubscribe())
-    this.toolbarDismissSubscriptions = []
-  }
-
   private readonly handleToolbarHidden = (): void => {
     this.pendingToolbarCapture = undefined
     this.pendingToolbarRenderRequestId = undefined
     this.toolbarVisible = false
     this.clearToolbarAutoHide()
-    if (!this.pendingLookup) this.unsubscribeToolbarDismissEvents()
-    this.refreshDismissSubscription()
+    this.refreshDismissSubscriptions()
   }
 
-  // 在toolbar，弹窗外的点击事件会关闭toolbar
-  refreshDismissSubscription = (): void => {
-    const shouldListen = Boolean(
-      this.pendingLookup ||
-      this.toolbarVisible ||
-      this.explanation.isVisible ||
-      this.translation.isVisible
-    )
-    if (shouldListen && !this.globalMouseDownUnsubscribe) {
-      this.globalMouseDownUnsubscribe = this.runtime.selectionHookService.onMouseDown(
-        this.handleGlobalMouseDown
-      )
-      return
+  private readonly refreshDismissSubscriptions = (): void => {
+    const selectionHook = this.runtime.selectionHookService
+    const toolbarOrLookupActive = this.toolbarVisible || Boolean(this.pendingLookup)
+    if (toolbarOrLookupActive) {
+      this.mouseWheelUnsubscribe ??= selectionHook.onMouseWheel(this.handleMouseWheel)
+    } else {
+      this.mouseWheelUnsubscribe?.()
+      this.mouseWheelUnsubscribe = undefined
     }
-    if (shouldListen || !this.globalMouseDownUnsubscribe) return
-    this.globalMouseDownUnsubscribe()
-    this.globalMouseDownUnsubscribe = undefined
+
+    if (toolbarOrLookupActive || this.explanation.isVisible || this.translation.isVisible) {
+      this.globalMouseDownUnsubscribe ??= selectionHook.onMouseDown(this.handleGlobalMouseDown)
+    } else {
+      this.globalMouseDownUnsubscribe?.()
+      this.globalMouseDownUnsubscribe = undefined
+    }
   }
 
   private positionToolbar(

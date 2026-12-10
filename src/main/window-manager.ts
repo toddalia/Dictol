@@ -287,6 +287,8 @@ export class WindowManager {
             opacity: 0,
             roundedCorners: false,
             thickFrame: false,
+            // Keep the selected text in the source app when clicking the toolbar.
+            focusable: false,
             backgroundMaterial: 'none' as const
           }
         : {}),
@@ -295,9 +297,6 @@ export class WindowManager {
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
-      // On macOS the visible native surface is Electron's panel window; the
-      // hidden BrowserWindow only owns Chromium's renderer tree.
-      focusable: true,
       acceptFirstMouse: true,
       // `type: 'panel'` is deliberately avoided because Electron forces
       // `CanJoinAllSpaces` on that window type. macOS presents the renderer in

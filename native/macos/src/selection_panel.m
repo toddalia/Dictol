@@ -14,16 +14,11 @@
 @end
 
 @implementation DictolSelectionPanel
-- (BOOL)canBecomeKeyWindow { return YES; }
+// Mouse actions in the toolbar leave keyboard focus with the source app.
+- (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
 - (void)disableSelectionFromMenu:(id)sender {
   // AppKit reports the choice when menu tracking returns.
-}
-- (void)windowDidBecomeKey:(NSNotification *)notification {
-  if (self.notify) self.notify(self.panelId, kPanelEventFocus);
-}
-- (void)windowDidResignKey:(NSNotification *)notification {
-  if (self.notify) self.notify(self.panelId, kPanelEventBlur);
 }
 - (void)windowDidResize:(NSNotification *)notification {
   if (self.notify) self.notify(self.panelId, kPanelEventResize);
@@ -241,7 +236,6 @@ DictolPanelStatus dictol_panel_create(int panelId, void *viewPointer, bool resiz
                       defer:NO];
     panel.releasedWhenClosed = NO;
     panel.hidesOnDeactivate = NO;
-    panel.becomesKeyOnlyIfNeeded = NO;
     panel.collectionBehavior = kSelectionPanelCollectionBehavior;
     panel.level = NSScreenSaverWindowLevel;
     // The renderer draws the rounded popup surface. Keep the native panel
@@ -258,7 +252,7 @@ DictolPanelStatus dictol_panel_create(int panelId, void *viewPointer, bool resiz
     NSWindowCollectionBehavior behavior = panel.collectionBehavior;
     BOOL hasRequiredPolicy =
         (panel.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0 &&
-        panel.canBecomeKeyWindow && !panel.canBecomeMainWindow &&
+        !panel.canBecomeKeyWindow && !panel.canBecomeMainWindow &&
         (behavior & NSWindowCollectionBehaviorCanJoinAllSpaces) == 0 &&
         (behavior & kSelectionPanelCollectionBehavior) == kSelectionPanelCollectionBehavior;
     if (!hasRequiredPolicy) {
@@ -330,14 +324,13 @@ DictolPanelStatus dictol_panel_attach_liquid_glass(int panelId, const DictolGlas
   }
 }
 
-DictolPanelStatus dictol_panel_show(int panelId, bool focus) {
+DictolPanelStatus dictol_panel_show(int panelId) {
   @autoreleasepool {
     if (!pthread_main_np()) return kPanelWrongThread;
     if (!validPanelId(panelId) || !panels[panelId]) return kPanelInvalidTarget;
     DictolSelectionPanel *panel = panels[panelId];
     BOOL wasVisible = panel.isVisible;
     [panel orderFrontRegardless];
-    if (focus) [panel makeKeyWindow];
     if (!wasVisible && panel.isVisible && panel.notify) panel.notify(panelId, kPanelEventShow);
     return kPanelOK;
   }

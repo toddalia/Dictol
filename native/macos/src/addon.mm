@@ -11,8 +11,6 @@ static const char *event_name(DictolPanelEvent event) {
     case kPanelEventHide: return "hide";
     case kPanelEventResize: return "resize";
     case kPanelEventMove: return "move";
-    case kPanelEventFocus: return "focus";
-    case kPanelEventBlur: return "blur";
     case kPanelEventResizeEnd: return "resize-end";
   }
   return nullptr;
@@ -129,7 +127,7 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
     throw_panel_error(env, op, kPanelWrongThread);
     return nullptr;
   }
-  const size_t counts[] = {1, 5, 1, 2, 1, 2, 1, 1, 2, 0, 10, 10};
+  const size_t counts[] = {1, 5, 1, 1, 1, 2, 1, 1, 2, 0, 10, 10};
   if (argc != counts[op]) {
     napi_throw_type_error(env, nullptr, "Invalid panel argument count");
     return nullptr;
@@ -175,7 +173,7 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
     }
     glassConfig.style = static_cast<DictolGlassStyle>(static_cast<int>(styleValue));
   }
-  if (op == Show || op == Menu || op == Create) {
+  if (op == Menu || op == Create) {
     size_t index = op == Create ? 2 : 1;
     if (!is_type(env, args[index], napi_boolean) ||
         napi_get_value_bool(env, args[index], &flag) != napi_ok ||
@@ -227,7 +225,7 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
       status = dictol_panel_destroy(kToolbarPanel);
       if (status == kPanelOK) release_callback();
       break;
-    case Show: status = dictol_panel_show(kToolbarPanel, flag); break;
+    case Show: status = dictol_panel_show(kToolbarPanel); break;
     case Hide: status = dictol_panel_hide(kToolbarPanel); break;
     case Menu: {
       bool selected;

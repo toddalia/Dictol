@@ -131,7 +131,8 @@ int main(int argc, char **argv) {
     assert(dictol_panel_create(kToolbarPanel, (__bridge void *)content, false, false, NULL) == kPanelOK);
     assert(sibling.contentView != content);
     assert((content.window.collectionBehavior & NSWindowCollectionBehaviorIgnoresCycle) != 0);
-    assert(dictol_panel_show(kToolbarPanel, false) == kPanelOK);
+    assert(dictol_panel_show(kToolbarPanel) == kPanelOK);
+    assert(!content.window.canBecomeKeyWindow && !content.window.isKeyWindow);
     NSRect visible = content.window.screen.visibleFrame;
     NSRect primary = NSScreen.screens.firstObject.frame;
     Method popup = class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:));

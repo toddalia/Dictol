@@ -39,5 +39,5 @@ export declare function getSelectionPanelBounds(panelId: number): SelectionPanel
 export declare function hideSelectionPanel(panelId: number): void
 export declare function selectionPanelState(panelId: number): number
 export declare function setSelectionPanelBounds(panelId: number, bounds: SelectionPanelBounds): void
-export declare function showSelectionPanel(panelId: number, focus: boolean): void
+export declare function showSelectionPanel(panelId: number): void
 export declare function showSelectionPanelDisableMenu(panelId: number, enabled: boolean): boolean

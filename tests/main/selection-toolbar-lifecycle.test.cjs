@@ -31,18 +31,17 @@ async function loadController(file, platform, mocks) {
   return compiled.exports
 }
 
-async function setup(platform, contextEnabled = false) {
+async function setup(platform, contextEnabled = false, readContext = async () => undefined) {
   let config = {
     featureFlags: { lookupWordOnSelection: true },
     shortcuts: {},
     selection: { excludedPrograms: [] },
     aiLookup: { enabled: contextEnabled }
   }
-  const subscriptions = new Set()
-  const subscribe = () => {
-    const subscription = {}
-    subscriptions.add(subscription)
-    return () => subscriptions.delete(subscription)
+  const subscriptions = new EventEmitter()
+  const subscribe = (event) => (listener) => {
+    subscriptions.on(event, listener)
+    return () => subscriptions.off(event, listener)
   }
   const windows = []
   const contextCaptures = []
@@ -64,9 +63,9 @@ async function setup(platform, contextEnabled = false) {
       getCapabilities: () => ({ supported: true, limitation: null }),
       onSelection: () => {},
       onSelectionUnavailable: () => {},
-      onKeyDown: subscribe,
-      onMouseWheel: subscribe,
-      onMouseDown: subscribe
+      onKeyDown: subscribe('keyboard'),
+      onMouseWheel: subscribe('wheel'),
+      onMouseDown: subscribe('mouse')
     },
     windowManager: {
       createSelectionToolbarWindow() {
@@ -124,11 +123,7 @@ async function setup(platform, contextEnabled = false) {
     '../accessibility/selection-context': {
       captureSelectionContext: async (selection) => {
         contextCaptures.push(selection)
-        return {
-          word: selection.text,
-          sentence: 'A word in context.',
-          context: 'A word in context.'
-        }
+        return readContext(selection)
       }
     },
     electron: {
@@ -140,6 +135,7 @@ async function setup(platform, contextEnabled = false) {
     '../../shared/selection-toolbar': {
       getSelectionToolbarWindowSize: () => ({ width: 300, height: 44 })
     },
+    '../../shared/selection-explanation': { SELECTION_EXPLANATION_MAX_WORD_LENGTH: 200 },
     '../selection-window-behavior': {
       showSelectionWindowInactive: (window) => {
         window.visible = true
@@ -162,7 +158,6 @@ async function setup(platform, contextEnabled = false) {
     }
   )
   const explanation = new SelectionExplanationAction(runtime)
-  explanation.prewarmExplanationWindow = () => {}
   runtime.actions = { explanation }
   const toolbar = new SelectionToolbarController(runtime, {
     isVisible: false,
@@ -196,65 +191,97 @@ async function setup(platform, contextEnabled = false) {
   }
 }
 
-test('selection context is captured before the toolbar action and reused by the dictionary lookup', async () => {
-  const { toolbar, explanation, windows, select, show, contextCaptures, toggle } = await setup(
-    'darwin',
-    true
-  )
-  const lookups = []
-  explanation.lookupSelection = async (word, anchor, context, isCurrent) => {
-    lookups.push({ word, anchor, context: await context, current: isCurrent() })
-  }
-  try {
-    select()
-    assert.equal(contextCaptures.length, 1)
-    show(windows[0])
-    toolbar.explain({ sender: windows[0].webContents })
-    await new Promise(setImmediate)
-    assert.equal(contextCaptures.length, 1)
-    assert.equal(lookups[0].context.sentence, 'A word in context.')
-    assert.equal(lookups[0].current, true)
-    toolbar.handleSelection({
-      source: 'shortcut',
-      selection: { text: 'shortcut', programName: 'Test' }
-    })
-    await new Promise(setImmediate)
-    assert.equal(contextCaptures.length, 2)
-    assert.equal(lookups[1].word, 'shortcut')
-    assert.equal(lookups[1].context.word, 'shortcut')
-  } finally {
-    toggle(false)
-  }
-})
-
-for (const dismiss of ['mouse', 'keyboard', 'wheel']) {
-  test(`${dismiss} cancels a selected lookup while context is pending and no explanation is visible`, async () => {
-    const { toolbar, explanation, windows, subscriptions, select, show, toggle } = await setup(
-      'darwin',
-      true
-    )
-    const lookups = []
-    explanation.showExplanation = async (word) => lookups.push(word)
+for (const platform of ['darwin', 'win32']) {
+  test(`${platform}: only a toolbar lookup or shortcut reads context before showing the explanation`, async () => {
     let resolveContext
+    const readContext = () => new Promise((resolve) => (resolveContext = resolve))
+    const {
+      toolbar,
+      explanation,
+      ipcMain,
+      windows,
+      select,
+      show,
+      contextCaptures,
+      subscriptions,
+      toggle
+    } = await setup(platform, true, readContext)
+    const lookups = []
+    explanation.showExplanation = async (word, _dictionary, _options, _open, context) => {
+      lookups.push({ word, context })
+    }
+    toolbar.mount()
     try {
       select()
       show(windows[0])
-      toolbar.currentContext = new Promise((resolve) => {
-        resolveContext = resolve
+      assert.equal(subscriptions.listenerCount('keyboard'), 0)
+      subscriptions.emit('keyboard')
+      assert.equal(toolbar.toolbarVisible, true)
+      assert.deepEqual(contextCaptures, [])
+      assert.deepEqual(lookups, [])
+
+      const event = { sender: windows[0].webContents }
+      ipcMain.emit('selection-toolbar:explain', event)
+      ipcMain.emit('selection-toolbar:explain', event)
+      assert.deepEqual(
+        contextCaptures.map(({ text }) => text),
+        ['word']
+      )
+      await new Promise(setImmediate)
+      assert.deepEqual(lookups, [])
+      const context = {
+        word: 'word',
+        sentence: 'A word in context.',
+        context: 'A word in context.'
+      }
+      resolveContext(context)
+      await new Promise(setImmediate)
+      assert.deepEqual(lookups, [{ word: 'word', context }])
+
+      toolbar.handleSelection({
+        source: 'shortcut',
+        selection: { text: 'shortcut', programName: 'Test' }
       })
+      assert.deepEqual(
+        contextCaptures.map(({ text }) => text),
+        ['word', 'shortcut']
+      )
+      await new Promise(setImmediate)
+      assert.equal(lookups.length, 1)
+      resolveContext(undefined)
+      await new Promise(setImmediate)
+      assert.deepEqual(lookups[1], { word: 'shortcut', context: undefined })
+    } finally {
+      toggle(false)
+    }
+  })
+}
+
+for (const dismiss of ['mouse', 'keyboard', 'wheel']) {
+  test(`${dismiss} cancels a selected lookup while context is pending and no explanation is visible`, async () => {
+    let resolveContext
+    const readContext = () => new Promise((resolve) => (resolveContext = resolve))
+    const { toolbar, explanation, windows, subscriptions, select, show, toggle } = await setup(
+      'darwin',
+      true,
+      readContext
+    )
+    const lookups = []
+    explanation.showExplanation = async (word) => lookups.push(word)
+    try {
+      select()
+      show(windows[0])
       toolbar.explain({ sender: windows[0].webContents })
       assert.ok(toolbar.pendingLookup)
-      assert.equal(subscriptions.size, 3)
+      assert.equal(subscriptions.eventNames().length, 3)
       windows[0].emit('hide')
-      assert.equal(subscriptions.size, 3)
-      if (dismiss === 'mouse') toolbar.handleGlobalMouseDown({ x: 0, y: 0 })
-      else if (dismiss === 'keyboard') toolbar.handleGlobalKeyDown()
-      else toolbar.handleMouseWheel()
+      assert.equal(subscriptions.eventNames().length, 3)
+      subscriptions.emit(dismiss, { x: 0, y: 0 })
       assert.equal(toolbar.pendingLookup, undefined)
       resolveContext(undefined)
       await new Promise(setImmediate)
       assert.deepEqual(lookups, [])
-      assert.equal(subscriptions.size, 0)
+      assert.equal(subscriptions.eventNames().length, 0)
     } finally {
       toggle(false)
     }
@@ -281,7 +308,7 @@ for (const platform of ['win32', 'darwin']) {
         assert.equal(toolbar.pendingToolbarCapture, undefined)
         assert.equal(toolbar.pendingToolbarRenderRequestId, undefined)
         assert.equal(toolbar.inactivityTimer, undefined)
-        assert.equal(subscriptions.size, 0)
+        assert.equal(subscriptions.eventNames().length, 0)
 
         assert.equal(toggle(true).ok, true)
         assert.equal(windows.length, 1)
@@ -296,7 +323,7 @@ for (const platform of ['win32', 'darwin']) {
         assert.equal(toolbar.toolbarLoaded, true)
         assert.equal(toolbar.toolbarVisible, true)
         assert.equal(recreated.payload.word, 'word')
-        assert.equal(subscriptions.size, 3)
+        assert.equal(subscriptions.eventNames().length, 2)
       } finally {
         toggle(false)
       }
