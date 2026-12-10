@@ -233,7 +233,7 @@ test('macOS region OCR transfers only results and propagates capture and OCR err
     },
     native: {
       captureAndRecognizeMacText: async (...args) => {
-        assert.deepEqual(args, [42, -1440, 0, 700, 300, ['en-US', 'fr-FR', 'de-DE'], 'fast'])
+        assert.deepEqual(args, [42, -1440, 0, 700, 300, ['en-US', 'fr-FR', 'de-DE'], 'fast', true])
         if (failure) throw failure
         return { observations: [{ text: 'hello' }], width: 1400, height: 600 }
       },
@@ -353,8 +353,8 @@ for (const platform of ['darwin', 'win32']) {
           recognized.map(([, ...options]) => options),
           platform === 'darwin'
             ? [
-                [['en-US', 'fr-FR', 'de-DE'], 'fast'],
-                [['en-US', 'fr-FR', 'de-DE'], 'fast']
+                [['en-US', 'fr-FR', 'de-DE'], 'fast', true],
+                [['en-US', 'fr-FR', 'de-DE'], 'fast', true]
               ]
             : [['en-US'], ['en-US']]
         )

@@ -66,15 +66,17 @@ if (!['darwin', 'win32'].includes(process.platform)) {
   const wrapMacImage = (image) => ({
     width: image.width,
     height: image.height,
-    recognize: async (region, languages, recognitionMode) =>
-      parseMacOcr(await image.recognize(region, languages, recognitionMode)),
+    recognize: async (region, languages, recognitionMode, includeCharacters) =>
+      parseMacOcr(await image.recognize(region, languages, recognitionMode, includeCharacters)),
     dispose: () => image.dispose()
   })
   const platformOcr =
     process.platform === 'darwin'
       ? {
-          recognizeMacText: async (png, languages, recognitionMode) =>
-            parseMacOcr(await addon.recognizeMacPng(png, languages, recognitionMode)),
+          recognizeMacText: async (png, languages, recognitionMode, includeCharacters) =>
+            parseMacOcr(
+              await addon.recognizeMacPng(png, languages, recognitionMode, includeCharacters)
+            ),
           captureMacOcrImage: async (...args) =>
             wrapMacImage(await addon.captureMacOcrImage(...args)),
           selectMacScreenshotRegion: async () => {
@@ -90,7 +92,8 @@ if (!['darwin', 'win32'].includes(process.platform)) {
             width,
             height,
             languages,
-            recognitionMode
+            recognitionMode,
+            includeCharacters
           ) => {
             const output = await addon.captureAndRecognizeMacText(
               displayId,
@@ -99,7 +102,8 @@ if (!['darwin', 'win32'].includes(process.platform)) {
               width,
               height,
               languages,
-              recognitionMode
+              recognitionMode,
+              includeCharacters
             )
             return { ...parseMacOcr(output.json), width: output.width, height: output.height }
           }

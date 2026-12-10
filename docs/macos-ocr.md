@@ -10,7 +10,7 @@
 - 普通查词传入显示器 ID 和鼠标附近 1000×300 DIP 区域，在同一原生任务中截图并使用 Vision 识别。正常路径不编码 PNG，只返回 OCR 结果和像素尺寸；未命中时直接返回。
 - 普通查词、AI 查词和截图翻译共用「设置 → OCR」的识别模式。默认使用精确（`accurate`），快速（`fast`）模式不支持中文、日文和韩文。
 - AI 解释先在原生保留鼠标附近“显示器全宽×600 DIP”的图像，截图后显示进度；Node 指定“显示器宽度的 2/3×450 DIP”区域，原生使用 `CGImageCreateWithImageInRect` 裁剪并识别，只返回识别结果。未命中或上下文不足且触及裁剪边缘时，通过同一句柄识别完整图像。查词结束在 `finally` 中调用 `dispose()`，Node-API finalizer 兜底；每个异步任务独立持有图像引用。
-- `native/ocr/macos/src/ocr.m` 返回行文本、置信度、行矩形，以及每个 Unicode 字符对应的 Vision 文本范围矩形。Vision `accurate` 对拉丁字母通常返回词级矩形，对中文通常可返回字符级矩形。
+- `native/ocr/macos/src/ocr.m` 默认返回行文本、置信度和行矩形（及四角坐标）；仅在悬停取词（普通查词与 AI 语境查词）传入 `includeCharacters = true` 时才逐字计算每个组合字符对应的 Vision 文本范围矩形，静默 OCR、截图翻译和剪贴板图片翻译跳过逐字取框。Vision `accurate` 对拉丁字母通常返回词级矩形，对中文通常可返回字符级矩形。
 - `src/main/ocr/ocr-text.ts` 用 Vision 矩形定位鼠标下的字并计算高亮词框；只有后端缺少字符矩形时才使用字符宽度估算。坐标先保持为图片内归一化值，最后映射回屏幕 DIP。
 
 识别语言为英语、中文（简体与繁体）、日语、法语、韩语和德语，由 `src/main/ocr/mac-ocr-languages.ts` 统一定义，普通查词、语境查词和截图翻译共用。Vision 开启自动语言检测与语言修正。

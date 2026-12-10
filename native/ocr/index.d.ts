@@ -103,7 +103,7 @@ export interface OcrObservation {
   width: number
   height: number
   confidence?: number
-  characters: OcrCharacterBox[]
+  characters?: OcrCharacterBox[]
   quad?: Array<{ x: number; y: number }>
 }
 
@@ -139,7 +139,8 @@ export interface MacOcrImage extends NativeOcrImage<MacOcrResult, string[]> {
   recognize(
     region: CaptureBounds | null,
     languages: string[],
-    recognitionMode?: MacOcrRecognitionMode
+    recognitionMode?: MacOcrRecognitionMode,
+    includeCharacters?: boolean
   ): Promise<MacOcrResult>
 }
 
@@ -186,7 +187,8 @@ export interface WordRange {
 export declare function recognizeMacText(
   png: Buffer,
   languages: string[],
-  recognitionMode?: MacOcrRecognitionMode
+  recognitionMode?: MacOcrRecognitionMode,
+  includeCharacters?: boolean
 ): Promise<MacOcrResult>
 
 export interface MacRegionOcrResult extends MacOcrResult {
@@ -206,7 +208,8 @@ export declare function captureAndRecognizeMacText(
   width: number,
   height: number,
   languages: string[],
-  recognitionMode?: MacOcrRecognitionMode
+  recognitionMode?: MacOcrRecognitionMode,
+  includeCharacters?: boolean
 ): Promise<MacRegionOcrResult>
 
 /** Recognize PNG text with Windows.Media.Ocr. Available on Windows. */

@@ -33,7 +33,7 @@ static NSDictionary *top_left_point_json(CGPoint point) {
 
 // 对截图或 PNG 解码后的图像执行 Vision 识别；这里只借用调用方的图像。
 int recognize_image(CGImageRef image, const char *language_list, OcrRecognitionMode mode,
-                    uint8_t **output, size_t *output_length) {
+                    int include_characters, uint8_t **output, size_t *output_length) {
     if (!image || !language_list || !output || !output_length) return 0;
     *output = NULL;
     *output_length = 0;
@@ -64,30 +64,32 @@ int recognize_image(CGImageRef image, const char *language_list, OcrRecognitionM
         VNRecognizedText *candidate = [observation topCandidates:1].firstObject;
         if (!candidate || !candidate.string.length) continue;
         NSString *text = candidate.string;
-        NSMutableArray *characters = [NSMutableArray array];
-        // 按组合字符遍历，避免拆开代理对或组合附加符；范围使用 NSString/JS 的 UTF-16 单元。
-        for (NSUInteger offset = 0; offset < text.length;) {
-            NSRange range = [text rangeOfComposedCharacterSequenceAtIndex:offset];
-            VNRectangleObservation *box = [candidate boundingBoxForRange:range error:NULL];
-            if (box) {
-                NSMutableDictionary *character = [rect_json(box.boundingBox) mutableCopy];
-                character[@"start"] = @(range.location);
-                character[@"length"] = @(range.length);
-                // 四角统一按左上、右上、右下、左下输出。
-                character[@"quad"] = @[
-                    top_left_point_json(box.topLeft),
-                    top_left_point_json(box.topRight),
-                    top_left_point_json(box.bottomRight),
-                    top_left_point_json(box.bottomLeft)
-                ];
-                [characters addObject:character];
-            }
-            offset = NSMaxRange(range);
-        }
         NSMutableDictionary *line = [rect_json(observation.boundingBox) mutableCopy];
         line[@"text"] = text;
         line[@"confidence"] = @(candidate.confidence);
-        line[@"characters"] = characters;
+        if (include_characters) {
+            NSMutableArray *characters = [NSMutableArray array];
+            // 按组合字符遍历，避免拆开代理对或组合附加符；范围使用 NSString/JS 的 UTF-16 单元。
+            for (NSUInteger offset = 0; offset < text.length;) {
+                NSRange range = [text rangeOfComposedCharacterSequenceAtIndex:offset];
+                VNRectangleObservation *box = [candidate boundingBoxForRange:range error:NULL];
+                if (box) {
+                    NSMutableDictionary *character = [rect_json(box.boundingBox) mutableCopy];
+                    character[@"start"] = @(range.location);
+                    character[@"length"] = @(range.length);
+                    // 四角统一按左上、右上、右下、左下输出。
+                    character[@"quad"] = @[
+                        top_left_point_json(box.topLeft),
+                        top_left_point_json(box.topRight),
+                        top_left_point_json(box.bottomRight),
+                        top_left_point_json(box.bottomLeft)
+                    ];
+                    [characters addObject:character];
+                }
+                offset = NSMaxRange(range);
+            }
+            line[@"characters"] = characters;
+        }
         line[@"quad"] = @[
             top_left_point_json(observation.topLeft),
             top_left_point_json(observation.topRight),
@@ -102,7 +104,7 @@ int recognize_image(CGImageRef image, const char *language_list, OcrRecognitionM
 // PNG 输入只在这里解码；data 借用原始字节，解码得到的 image 则由本函数释放。
 int recognize_png(const uint8_t *png, size_t png_length,
                   const char *language_list, OcrRecognitionMode mode,
-                  uint8_t **output, size_t *output_length) {
+                  int include_characters, uint8_t **output, size_t *output_length) {
     if (!png || !png_length || !language_list || !output || !output_length) return 0;
     *output = NULL;
     *output_length = 0;
@@ -114,7 +116,7 @@ int recognize_png(const uint8_t *png, size_t png_length,
     CFRelease(source);
     if (!image) return copy_json(@{@"error": @"无法解码 OCR 截图"}, output, output_length);
     
-    int result = recognize_image(image, language_list, mode, output, output_length);
+    int result = recognize_image(image, language_list, mode, include_characters, output, output_length);
     CGImageRelease(image);
     return result;
 }

@@ -111,12 +111,26 @@ test(
       )
         .png()
         .toBuffer()
-      const textResult = JSON.parse(await api.recognizeMacPng(textPng, ['en-US']))
+      const lineOnlyResult = JSON.parse(await api.recognizeMacPng(textPng, ['en-US']))
+      assert.match(lineOnlyResult.observations.map((item) => item.text).join(' '), /Hello Dictol/i)
+      for (const line of lineOnlyResult.observations) {
+        assert.equal(line.characters, undefined)
+        assert.equal(line.quad.length, 4)
+      }
+      const explicitLineOnly = JSON.parse(
+        await api.recognizeMacPng(textPng, ['en-US'], 'accurate', false)
+      )
+      assert.equal(explicitLineOnly.observations[0].characters, undefined)
+      const textResult = JSON.parse(await api.recognizeMacPng(textPng, ['en-US'], 'accurate', true))
       assert.match(textResult.observations.map((item) => item.text).join(' '), /Hello Dictol/i)
-      const fastResult = JSON.parse(await api.recognizeMacPng(textPng, ['en-US'], 'fast'))
+      const fastResult = JSON.parse(await api.recognizeMacPng(textPng, ['en-US'], 'fast', true))
       assert.match(fastResult.observations.map((item) => item.text).join(' '), /Hello Dictol/i)
       assert.ok(fastResult.observations[0].characters.length > 0)
       assert.throws(() => api.recognizeMacPng(textPng, ['en-US'], 'auto'), /recognition mode/)
+      assert.throws(
+        () => api.recognizeMacPng(textPng, ['en-US'], 'accurate', 'yes'),
+        /includeCharacters/
+      )
       for (const line of textResult.observations) {
         assert.ok(line.characters.length > 0)
         assert.equal(line.quad.length, 4)
@@ -144,6 +158,10 @@ test(
         () => api.captureAndRecognizeMacText(1, 10, 20, 200, 100, ['en-US'], 'auto'),
         /recognition mode/
       )
+      assert.throws(
+        () => api.captureAndRecognizeMacText(1, 10, 20, 200, 100, ['en-US'], 'fast', 1),
+        /includeCharacters/
+      )
       const recognized = await api.captureAndRecognizeMacText(
         1,
         10,
@@ -151,7 +169,8 @@ test(
         200,
         100,
         ['en-US'],
-        'fast'
+        'fast',
+        true
       )
       assert.deepEqual([recognized.width, recognized.height], [200, 100])
       assert.deepEqual(JSON.parse(recognized.json), { observations: [] })
@@ -166,10 +185,12 @@ test(
           /bounds/
         )
         assert.throws(() => retained.recognize(null, ['en-US'], null), /recognition mode/)
+        assert.throws(() => retained.recognize(null, ['en-US'], 'fast', null), /includeCharacters/)
         const crop = await retained.recognize(
           { x: 10, y: 20, width: 100, height: 50 },
           ['en-US'],
-          'fast'
+          'fast',
+          true
         )
         assert.deepEqual(JSON.parse(crop), { observations: [] })
         const pending = retained.recognize(null, ['en-US'])

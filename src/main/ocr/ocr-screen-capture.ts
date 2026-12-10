@@ -70,7 +70,7 @@ export async function captureOcrRegion(
         width: image.width,
         height: image.height,
         recognize: (rect) =>
-          image.recognize(rect, macOcrLanguages(macRecognitionMode), macRecognitionMode),
+          image.recognize(rect, macOcrLanguages(macRecognitionMode), macRecognitionMode, true),
         dispose: () => image.dispose()
       },
       bounds: region
@@ -130,7 +130,8 @@ export async function captureMacOcrRegion(
     bounds.width,
     bounds.height,
     macOcrLanguages(recognitionMode),
-    recognitionMode
+    recognitionMode,
+    true
   )
   return {
     frame: toOcrFrame(bounds, { width: result.width, height: result.height }, pointer),

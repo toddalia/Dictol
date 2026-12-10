@@ -86,6 +86,16 @@ test(
       () => api.captureAndRecognizeMacText(1, 0, 0, 0, 300, []),
       /Invalid screen region/
     )
+    for (const flag of [null, 1, 'true', {}]) {
+      await assert.rejects(
+        () => api.recognizeMacText(Buffer.from('png'), ['en-US'], 'accurate', flag),
+        /includeCharacters/
+      )
+      await assert.rejects(
+        () => api.captureAndRecognizeMacText(1, 0, 0, 700, 300, ['en-US'], 'accurate', flag),
+        /includeCharacters/
+      )
+    }
     for (const offset of [-1, 1.5, NaN, Infinity, 2 ** 32]) {
       assert.throws(() => api.chineseWordRange('text', offset), /UTF-16 offset/)
     }

@@ -97,7 +97,9 @@ same `{ png, width, height }` result shape on each supported version. This does
 not by itself establish the minimum supported macOS version of the whole app.
 
 The addon also recognizes PNG input with `recognizeMacText` or `recognizeWindowsText`.
-All macOS OCR entry points always enable automatic language detection in Apple Vision.
+All macOS OCR entry points always enable automatic language detection in Apple Vision,
+and accept an optional trailing `includeCharacters` boolean (default `false`) so only
+hover lookup computes per-character Vision bounding boxes.
 On macOS 13+, `captureAndRecognizeMacText(displayId, x, y, width, height, languages)`
 captures a region and passes its CGImage directly to Vision in one native task.
 Coordinates are global screen points contained in the specified display. It returns
