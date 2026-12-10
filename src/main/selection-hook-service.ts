@@ -34,7 +34,10 @@ export type SelectionHookCapabilities = {
 
 export type SelectionListener = (capture: CapturedSelection) => void
 export type SelectionUnavailableListener = (source: SelectionSource) => void
-export type KeyDownListener = (event: KeyboardEventData) => void
+export type CopyState = { sequence: number; source: string }
+export type CopySample = CopyState & { timestampMs: number }
+export type SelectionKeyboardEvent = KeyboardEventData & { copySample?: CopySample }
+export type KeyDownListener = (event: SelectionKeyboardEvent) => void
 export type MouseDownListener = (event: MouseEventData) => void
 export type MouseWheelListener = (event: MouseWheelEventData) => void
 type SelectionHookEvents = {
@@ -42,9 +45,14 @@ type SelectionHookEvents = {
   'selection-unavailable': [source: SelectionSource]
 }
 
+type SelectionHookWithCopySampling = SelectionHookInstance & {
+  setCopySamplingEnabled?: (enabled: boolean) => boolean
+  getCopyState?: () => CopyState | null
+}
+
 export class SelectionHookService implements ShortcutHandler {
   readonly eventBus = new EventEmitter<SelectionHookEvents>()
-  private hook: SelectionHookInstance | undefined
+  private hook: SelectionHookWithCopySampling | undefined
   private config: SelectionHookConfig = { passiveMode: true, excludedPrograms: [] }
 
   start(config: SelectionHookConfig): SelectionHookStatus {
@@ -138,6 +146,20 @@ export class SelectionHookService implements ShortcutHandler {
     const hook = this.getHook()
     hook.on('key-down', listener)
     return () => hook.off('key-down', listener)
+  }
+
+  onKeyUp(listener: KeyDownListener): () => void {
+    const hook = this.getHook()
+    hook.on('key-up', listener)
+    return () => hook.off('key-up', listener)
+  }
+
+  setCopySamplingEnabled(enabled: boolean): boolean {
+    return this.hook?.setCopySamplingEnabled?.(enabled) ?? false
+  }
+
+  getCopyState(): CopyState | null {
+    return this.hook?.getCopyState?.() ?? null
   }
 
   onMouseDown(listener: MouseDownListener): () => void {

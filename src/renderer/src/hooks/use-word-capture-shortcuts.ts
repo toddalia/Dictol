@@ -45,6 +45,22 @@ export function useUpdateWordCaptureShortcut(): UseMutationResult<
   })
 }
 
+export function useSetDoubleCopyEnabled(): UseMutationResult<
+  WordCaptureShortcutResult,
+  Error,
+  boolean
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (enabled) => {
+      const result = await window.dictol.wordCapture.setDoubleCopyEnabled(enabled)
+      if (!result) throw new Error('无法更新双按复制设置。')
+      return result
+    },
+    onSuccess: (result) => queryClient.setQueryData(wordCaptureStatusQueryKey, result.status)
+  })
+}
+
 export function useUpdateOcrShortcut(): UseMutationResult<
   WordCaptureShortcutResult,
   Error,

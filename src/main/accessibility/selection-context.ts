@@ -1,15 +1,12 @@
 import { readAccessibleSelection } from '@dictol/accessibility-native'
-import type { TextSelectionData } from 'selection-hook'
+import type { Point, TextSelectionData } from 'selection-hook'
 import { sentenceContextAt, type OcrSelection } from '../ocr/ocr-text'
 
 const normalizeSelection = (text: string): string => text.replace(/\r\n?/g, '\n').trim()
 
-export async function captureSelectionContext(
+export function captureSelectionContext(
   selection: TextSelectionData
 ): Promise<OcrSelection | undefined> {
-  const startedAt = performance.now()
-  let failure: string | undefined = 'selection-unavailable'
-  let timeout: ReturnType<typeof setTimeout> | undefined
   const rangePoint =
     selection.posLevel >= 3 && selection.startTop && selection.startBottom
       ? { x: selection.startTop.x, y: (selection.startTop.y + selection.startBottom.y) / 2 }
@@ -17,6 +14,25 @@ export async function captureSelectionContext(
   const points = [selection.mousePosEnd, selection.mousePosStart, rangePoint].filter(
     (point) => point !== undefined
   )
+  return readSelectionContext(selection.text, selection.text.trim(), points, selection.programName)
+}
+
+export function captureCopiedSelectionContext(
+  text: string,
+  word: string
+): Promise<OcrSelection | undefined> {
+  return readSelectionContext(text, word, [])
+}
+
+async function readSelectionContext(
+  expectedText: string,
+  word: string,
+  points: Point[],
+  expectedProgram?: string
+): Promise<OcrSelection | undefined> {
+  const startedAt = performance.now()
+  let failure: string | undefined = 'selection-unavailable'
+  let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     const lookup = await Promise.race([
       process.platform === 'darwin' && points.length
@@ -46,31 +62,36 @@ export async function captureSelectionContext(
     }
     const selectedText = text.slice(start, end)
     if (
-      !selection.programName ||
-      programName.toLowerCase() !== selection.programName.toLowerCase()
+      expectedProgram !== undefined &&
+      (!expectedProgram || programName.toLowerCase() !== expectedProgram.toLowerCase())
     ) {
       failure = 'source-mismatch'
       return undefined
     }
-    if (normalizeSelection(selectedText) !== normalizeSelection(selection.text)) {
+    if (normalizeSelection(selectedText) !== normalizeSelection(expectedText)) {
       failure = 'selection-text-mismatch'
       return undefined
     }
-    const context = sentenceContextAt(
-      text.replaceAll('\uFFFC', ' '),
-      start + selectedText.length - selectedText.trimStart().length,
-      start + selectedText.trimEnd().length
-    )
+    const trimmedSelection = selectedText.trim()
+    const wordOffset = expectedProgram === undefined ? trimmedSelection.indexOf(word) : 0
+    if (wordOffset < 0) {
+      failure = 'selection-text-mismatch'
+      return undefined
+    }
+    const wordStart = start + selectedText.length - selectedText.trimStart().length + wordOffset
+    const wordEnd =
+      wordStart + (expectedProgram === undefined ? word.length : trimmedSelection.length)
+    const context = sentenceContextAt(text.replaceAll('\uFFFC', ' '), wordStart, wordEnd)
     if (!context) {
       failure = 'context-unavailable'
       return undefined
     }
-    if (normalizeSelection(context.context) === normalizeSelection(selection.text)) {
+    if (normalizeSelection(context.context) === normalizeSelection(expectedText)) {
       failure = 'selection-only'
       return undefined
     }
     failure = undefined
-    return { word: selection.text.trim(), sentence: context.sentence, context: context.context }
+    return { word, sentence: context.sentence, context: context.context }
   } finally {
     clearTimeout(timeout)
     console.info('[Accessibility] read Selection Context', {

@@ -1,6 +1,6 @@
 import { BrowserWindow, clipboard, Menu, shell, type Point } from 'electron'
 import type { AppRuntime, OcrLookupMode } from '../app-runtime'
-import type { DBService, DictionaryMatch } from '../db-service'
+import type { DBService, DictionaryEntryGroup, DictionaryMatch } from '../db-service'
 import { captureTextUnderCursor } from '../ocr/ocr'
 import type { OcrCapture } from '../ocr/ocr-capture-types'
 import {
@@ -90,13 +90,14 @@ export class SelectionExplanationAction {
     word: string,
     anchor: SelectionAnchor,
     context: Promise<OcrSelection | undefined>,
-    isSelectionCurrent: () => boolean
+    isSelectionCurrent: () => boolean,
+    group?: DictionaryEntryGroup
   ): Promise<void> {
     const version = this.prepareForOcrCapture()
     const selection = await context
     if (!this.isLookupCurrent(version) || !isSelectionCurrent()) return
     this.setAnchor(anchor, { animate: false })
-    await this.showExplanation(word, undefined, undefined, true, selection)
+    await this.showExplanation(word, undefined, undefined, true, selection, group)
   }
 
   async lookupUnderCursor(mode: OcrLookupMode): Promise<void> {
@@ -719,7 +720,8 @@ export class SelectionExplanationAction {
     sourceDictionaryId?: string,
     anchor?: string,
     positionWindow = true,
-    context?: OcrSelection
+    context?: OcrSelection,
+    resolvedGroup?: DictionaryEntryGroup
   ): Promise<void> {
     const normalizedWord = word.trim()
     if (!normalizedWord || normalizedWord.length > SELECTION_EXPLANATION_MAX_WORD_LENGTH) return
@@ -754,14 +756,16 @@ export class SelectionExplanationAction {
 
     try {
       const lookupStartedAt = performance.now()
-      const lookupPromise = this.db
-        .lookupDictionaryEntryGroup(normalizedWord, this.runtime.selectionDictionaryGroupId)
-        .finally(() => {
-          console.debug('[DictionaryLookup] selection explanation', {
-            term: normalizedWord,
-            takeMs: performance.now() - lookupStartedAt
+      const lookupPromise =
+        resolvedGroup ??
+        this.db
+          .lookupDictionaryEntryGroup(normalizedWord, this.runtime.selectionDictionaryGroupId)
+          .finally(() => {
+            console.debug('[DictionaryLookup] selection explanation', {
+              term: normalizedWord,
+              takeMs: performance.now() - lookupStartedAt
+            })
           })
-        })
       await loadingReady
       if (version !== this.lookupVersion) return
       if (!keepWindowVisible) this.showExplanationWindow(window)

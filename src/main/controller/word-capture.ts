@@ -26,6 +26,7 @@ export type WordCaptureStatus = {
   registered: boolean
   shortcut: string
   lookupWordOnSelection: boolean
+  lookupOnDoubleCopy: boolean
   selectionDictionaryGroupId: string | null
   excludedPrograms: string[]
   ocrDictionaryShortcut: string
@@ -59,6 +60,7 @@ export class WordCaptureController extends BaseController {
     ipcMain.handle('word-capture:open-screen-capture-settings', this.openScreenCaptureSettings)
     ipcMain.handle('word-capture:set-shortcut', this.setShortcut)
     ipcMain.handle('word-capture:set-selection-enabled', this.setSelectionEnabled)
+    ipcMain.handle('word-capture:set-double-copy-enabled', this.setDoubleCopyEnabled)
     ipcMain.handle('word-capture:set-selection-dictionary-group', this.setSelectionDictionaryGroup)
     ipcMain.handle('word-capture:remove-excluded-program', this.removeExcludedProgram)
     ipcMain.handle('word-capture:set-ocr-shortcut', this.setOcrShortcut)
@@ -212,6 +214,34 @@ export class WordCaptureController extends BaseController {
     }
   }
 
+  private readonly setDoubleCopyEnabled = (
+    event: IpcMainInvokeEvent,
+    enabled: unknown
+  ): WordCaptureShortcutResult | null => {
+    if (!this.acceptsSender(event.sender)) return null
+    if (typeof enabled !== 'boolean') throw new Error('无效的双按复制设置。')
+
+    const previous = this.runtime.appConfig.load()
+    try {
+      this.runtime.appConfig.save({
+        ...previous,
+        featureFlags: { ...previous.featureFlags, lookupOnDoubleCopy: enabled }
+      })
+      if (!this.runtime.restartDoubleCopyLookup() && enabled) {
+        throw new Error('双按复制检测不可用。')
+      }
+      return { ok: true, status: this.createStatus() }
+    } catch (error) {
+      console.error('Failed to update double-copy lookup', error)
+      this.restoreConfig(previous)
+      return {
+        ok: false,
+        status: this.createStatus(),
+        error: '无法更新双按复制设置，请检查取词权限。'
+      }
+    }
+  }
+
   setSelectionDictionaryGroup = async (
     event: IpcMainInvokeEvent,
     groupId: unknown
@@ -333,6 +363,7 @@ export class WordCaptureController extends BaseController {
       registered: this.runtime.shortcutRegister.isRegistered(LOOKUP_WORD_ON_SHORTCUT),
       shortcut: config.shortcuts.lookupWordOnShortcut,
       lookupWordOnSelection: config.featureFlags.lookupWordOnSelection,
+      lookupOnDoubleCopy: config.featureFlags.lookupOnDoubleCopy,
       selectionDictionaryGroupId:
         this.runtime.selectionDictionaryGroupId === undefined
           ? null

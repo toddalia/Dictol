@@ -6,6 +6,7 @@ import { AppConfigStore, type AppConfig } from './app-config'
 import { TranslationActions } from './action/translation'
 import { ScreenshotOcrAction } from './action/screenshot-ocr'
 import { ClipboardTranslationAction } from './action/clipboard-translation'
+import { DoubleCopyLookupAction } from './action/double-copy-lookup'
 import { ReplaceEditableSelectionAction } from './action/replace-editable-selection'
 import { SelectionExplanationAction } from './action/selection-explanation'
 import { AiLookupService } from './ai-service'
@@ -71,6 +72,7 @@ export class AppRuntime {
     translation: new TranslationActions(this),
     screenshotOcr: new ScreenshotOcrAction(this),
     clipboardTranslation: new ClipboardTranslationAction(this),
+    doubleCopyLookup: new DoubleCopyLookupAction(this),
     replaceEditableSelection: new ReplaceEditableSelectionAction(this)
   }
   trayManager: TrayManager = new TrayManager(this)
@@ -243,22 +245,25 @@ export class AppRuntime {
     this.initialized = true
   }
 
-  private initSelectionHook(config: AppConfig): void {
-    // 划词翻译，划词取词, 划词工具栏三个功能依赖 selection hook，若都未启用，则停止 selection hook
+  private initSelectionHook(config: AppConfig): boolean {
+    const doubleCopyEnabled = config.featureFlags.lookupOnDoubleCopy
     if (
       !config.featureFlags.lookupWordOnSelection &&
+      !doubleCopyEnabled &&
       !config.shortcuts.lookupWordOnShortcut &&
       !config.shortcuts.translateSelection
     ) {
+      this.actions.doubleCopyLookup.setEnabled(false)
       this.selectionHookService.stop()
-      return
+      return true
     }
 
     const capabilities = this.selectionHookService.getCapabilities()
     if (!capabilities.supported) {
+      this.actions.doubleCopyLookup.setEnabled(false)
       this.selectionHookService.stop()
       console.warn('Selection hook is unsupported in the current environment', capabilities)
-      return
+      return !doubleCopyEnabled
     }
 
     // 仅划词工具栏功能依赖 passiveMode=false，其他功能均可在 passiveMode=true 下工作
@@ -270,6 +275,16 @@ export class AppRuntime {
     if (!status.running) {
       console.warn('Selection hook is unavailable; continuing without cross-app lookup')
     }
+    return this.actions.doubleCopyLookup.setEnabled(doubleCopyEnabled)
+  }
+
+  restartDoubleCopyLookup(): boolean {
+    const config = this.appConfig.load()
+    if (this.initSelectionHook(config)) return true
+    // A running mouse hook may have started before keyboard monitoring was granted.
+    if (!this.selectionHookService.getStatus().running) return false
+    this.selectionHookService.stop()
+    return this.initSelectionHook(config)
   }
 
   private registerGlobalShortCuts(config: AppConfig): void {
@@ -431,6 +446,7 @@ export class AppRuntime {
     if (this.disposed) return
     this.disposed = true
     this.shortcutRegister.unregisterAll()
+    this.actions.doubleCopyLookup.setEnabled(false)
     this.selectionHookService.dispose()
     this.actions.explanation.dispose()
     this.actions.clipboardTranslation.dispose()

@@ -708,6 +708,8 @@ const api = Object.freeze({
       ipcRenderer.invoke('word-capture:set-shortcut', shortcut),
     setSelectionEnabled: (enabled: boolean): Promise<WordCaptureShortcutResult | null> =>
       ipcRenderer.invoke('word-capture:set-selection-enabled', enabled),
+    setDoubleCopyEnabled: (enabled: boolean): Promise<WordCaptureShortcutResult | null> =>
+      ipcRenderer.invoke('word-capture:set-double-copy-enabled', enabled),
     setOcrShortcut: (
       mode: 'dictionary' | 'ai',
       shortcut: string

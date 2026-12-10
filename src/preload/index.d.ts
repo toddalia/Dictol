@@ -566,6 +566,7 @@ declare global {
         openScreenCaptureSettings: () => Promise<{ ok: boolean; error?: string } | null>
         setShortcut: (shortcut: string) => Promise<WordCaptureShortcutResult | null>
         setSelectionEnabled: (enabled: boolean) => Promise<WordCaptureShortcutResult | null>
+        setDoubleCopyEnabled: (enabled: boolean) => Promise<WordCaptureShortcutResult | null>
         setSelectionDictionaryGroup: (
           groupId: string | null
         ) => Promise<WordCaptureShortcutResult | null>
