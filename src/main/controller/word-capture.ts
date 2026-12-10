@@ -46,6 +46,8 @@ export type OpenInputMonitoringSettingsResult = {
   error?: string
 }
 
+const MACOS_ACCESSIBILITY_SETTINGS_URL =
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
 const MACOS_INPUT_MONITORING_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent'
 
@@ -67,9 +69,17 @@ export class WordCaptureController extends BaseController {
     return this.createStatus()
   }
 
-  requestAccess = (event: IpcMainInvokeEvent): WordCaptureStatus | null => {
+  requestAccess = async (event: IpcMainInvokeEvent): Promise<WordCaptureStatus | null> => {
     if (!this.acceptsSender(event.sender)) return null
-    if (process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
+    if (process.platform === 'darwin') {
+      const [major, minor = 0] = process.getSystemVersion().split('.').map(Number)
+      // macOS 27.3 moved the existing Accessibility controls to System & App Protection Override.
+      if (major > 27 || (major === 27 && minor >= 3)) {
+        if (!this.isTrusted()) await shell.openExternal(MACOS_ACCESSIBILITY_SETTINGS_URL)
+      } else {
+        systemPreferences.isTrustedAccessibilityClient(true)
+      }
+    }
     return this.createStatus()
   }
 

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import Module, { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import esbuild from 'esbuild'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -14,6 +15,67 @@ const React = cjsRequire('react')
 const { renderToStaticMarkup } = cjsRequire('react-dom/server')
 const { MemoryRouter, Routes, Route } = cjsRequire('react-router-dom')
 const { QueryClient, QueryClientProvider } = cjsRequire('@tanstack/react-query')
+
+test('word capture requests accessibility access through the path for the current system version', async (t) => {
+  const result = await esbuild.build({
+    entryPoints: [path.join(root, 'src/main/controller/word-capture.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron', '@dictol/ocr-native'],
+    write: false
+  })
+  const code = result.outputFiles[0].text
+  const runtime = {
+    mainWindow: { isDestroyed: () => false, webContents: { id: 1 } },
+    appConfig: {
+      load: () => ({ shortcuts: {}, featureFlags: {}, selection: { excludedPrograms: [] } })
+    },
+    selectionHookService: { getCapabilities: () => ({ supported: true, limitation: null }) },
+    shortcutRegister: { isRegistered: () => false }
+  }
+  const url = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
+
+  for (const { platform, version, trusted = false, expected } of [
+    { platform: 'darwin', version: '26.5', expected: ['prompt'] },
+    { platform: 'darwin', version: '27.2.1', expected: ['prompt'] },
+    { platform: 'darwin', version: '27.3', expected: [url] },
+    { platform: 'darwin', version: '27.3.1', expected: [url] },
+    { platform: 'darwin', version: '27.10', expected: [url] },
+    { platform: 'darwin', version: '28.0', expected: [url] },
+    { platform: 'darwin', version: '27.3', trusted: true, expected: [] },
+    { platform: 'win32', version: '10.0.26200', expected: [] }
+  ]) {
+    const label = `${platform} ${version}${trusted ? ' with access already granted' : ''}`
+    await t.test(label, async () => {
+      const actions = []
+      const dependencies = {
+        electron: {
+          shell: { openExternal: async (url) => actions.push(url) },
+          systemPreferences: {
+            isTrustedAccessibilityClient: (prompt) => {
+              if (prompt) actions.push('prompt')
+              return trusted
+            }
+          }
+        },
+        '@dictol/ocr-native': { getPermissionStatus: () => 'granted' }
+      }
+      const module = { exports: {} }
+      runInNewContext(code, {
+        module,
+        require: (id) => dependencies[id],
+        process: { platform, getSystemVersion: () => version }
+      })
+      const controller = new module.exports.WordCaptureController(runtime)
+
+      const status = await controller.requestAccess({ sender: { id: 1 } })
+
+      assert.equal(status.trusted, platform === 'win32' || trusted)
+      assert.deepEqual(actions, expected)
+    })
+  }
+})
 
 async function loadTsxModule(relativePath) {
   const result = await esbuild.build({
