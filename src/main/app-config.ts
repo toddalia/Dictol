@@ -36,6 +36,7 @@ export type AppConfig = {
   dictionaryDisplay: DictionaryDisplay
   featureFlags: {
     lookupWordOnSelection: boolean
+    lookupOnDoubleCopy: boolean
   }
   shortcuts: {
     lookupWordOnShortcut: string
@@ -73,7 +74,8 @@ const DEFAULT_CONFIG: AppConfig = {
   dictionaryLayout: 'single',
   dictionaryDisplay: 'icon',
   featureFlags: {
-    lookupWordOnSelection: false
+    lookupWordOnSelection: false,
+    lookupOnDoubleCopy: false
   },
   shortcuts: {
     lookupWordOnShortcut: 'Alt+D',
@@ -200,6 +202,7 @@ function parseConfig(value: unknown): AppConfig {
     dictionaryDisplay?: unknown
     featureFlags?: {
       lookupWordOnSelection?: unknown
+      lookupOnDoubleCopy?: unknown
     }
     shortcuts?: {
       lookupWordOnShortcut?: unknown
@@ -272,7 +275,11 @@ function parseConfig(value: unknown): AppConfig {
       lookupWordOnSelection:
         typeof candidate.featureFlags?.lookupWordOnSelection === 'boolean'
           ? candidate.featureFlags.lookupWordOnSelection
-          : DEFAULT_CONFIG.featureFlags.lookupWordOnSelection
+          : DEFAULT_CONFIG.featureFlags.lookupWordOnSelection,
+      lookupOnDoubleCopy:
+        typeof candidate.featureFlags?.lookupOnDoubleCopy === 'boolean'
+          ? candidate.featureFlags.lookupOnDoubleCopy
+          : DEFAULT_CONFIG.featureFlags.lookupOnDoubleCopy
     },
     shortcuts: {
       lookupWordOnShortcut:

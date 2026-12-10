@@ -1,0 +1,348 @@
+--- a/index.js
++++ b/index.js
+@@ -24,7 +24,12 @@
+   if (!isWindows && !isMac && !isLinux) {
+     throw new Error("[selection-hook] Only supports Windows, macOS, and Linux platforms");
+   }
+-  nativeModule = gypBuild(path.resolve(__dirname));
++  const platform = process.platform;
++  const arch = process.arch;
++  const hasDictolPrebuild = (isMac && (arch === "arm64" || arch === "x64")) || (isWindows && arch === "x64");
++  nativeModule = hasDictolPrebuild
++    ? require(path.join(__dirname, "prebuilds", platform + "-" + arch, "selection-hook.node"))
++    : gypBuild(path.resolve(__dirname));
+ } catch (err) {
+   console.error("[selection-hook] Failed to load native module:", err.message);
+ }
+@@ -94,6 +99,14 @@
+     WLROOTS: 5,
+     COSMIC_COMP: 6,
+   };
++
++  setCopySamplingEnabled(enabled) {
++    return this.#instance?.setCopySamplingEnabled?.(enabled) ?? false;
++  }
++
++  getCopyState() {
++    return this.#instance?.getCopyState?.() ?? null;
++  }
+ 
+   constructor() {
+     if (!nativeModule) {
+@@ -163,6 +176,7 @@
+                 const { uniKey, vkCode, sys, scanCode, flags } = data;
+                 const keyData = { uniKey, vkCode, sys, flags };
+                 if (scanCode !== undefined) keyData.scanCode = scanCode;
++                if (data.copySample !== undefined) keyData.copySample = data.copySample;
+                 this.emit(data.action, keyData);
+               }
+               break;
+--- a/binding.gyp
++++ b/binding.gyp
+@@ -14,6 +14,7 @@
+       ],
+       "conditions": [
+         ['OS=="win"', {
++          "defines": ["NOMINMAX"],
+           "sources": [ 
+             "src/windows/selection_hook.cc",
+             "src/windows/core/engine.cc",
+@@ -25,13 +26,15 @@
+           ],
+           "libraries": [ 
+             "uiautomationcore.lib",
++            "gdi32.lib",
+             # Required for mouse hooks
+             "user32.lib"
+           ],
+           "msvs_settings": {
+             "VCCLCompilerTool": {
+               # Enable C++ exception handling (/EHsc)
+-              "ExceptionHandling": "1" 
++              "ExceptionHandling": "1",
++              "AdditionalOptions": ["/std:c++17"]
+             }
+           }
+         }],
+@@ -46,7 +49,8 @@
+           "xcode_settings": {
+             "GCC_ENABLE_CPP_EXCEPTIONS": "YES",
+             "CLANG_CXX_LIBRARY": "libc++",
+-            "MACOSX_DEPLOYMENT_TARGET": "10.14",
++            "MACOSX_DEPLOYMENT_TARGET": "13.0",
++            "CLANG_CXX_LANGUAGE_STANDARD": "c++17",
+             "GCC_ENABLE_CPP_RTTI": "YES"
+           },
+           "link_settings": {
+--- a/src/mac/selection_hook.mm
++++ b/src/mac/selection_hook.mm
+@@ -123,6 +123,9 @@
+     CGEventType event;   ///< Mac event type
+     CGKeyCode keyCode;   ///< Virtual key code
+     CGEventFlags flags;  ///< Event flags
++    double copyTimestampMs = 0;
++    int64_t clipboardSequence = -1;
++    pid_t copySource = 0;
+ };
+ 
+ //=============================================================================
+@@ -160,6 +163,10 @@
+     void SetFineTunedList(const Napi::CallbackInfo &info);
+     void SetSelectionPassiveMode(const Napi::CallbackInfo &info);
+     Napi::Value GetCurrentSelection(const Napi::CallbackInfo &info);
++    Napi::Value SetCopySamplingEnabled(const Napi::CallbackInfo &info);
++    Napi::Value GetCopyState(const Napi::CallbackInfo &info);
++    std::atomic<bool> copy_sampling_enabled{false};
++    std::atomic<bool> keyboard_monitoring_active{false};
+     Napi::Value WriteToClipboard(const Napi::CallbackInfo &info);
+     Napi::Value ReadFromClipboard(const Napi::CallbackInfo &info);
+     Napi::Value MacIsProcessTrusted(const Napi::CallbackInfo &info);
+@@ -423,6 +430,8 @@
+                      InstanceMethod("setFineTunedList", &SelectionHook::SetFineTunedList),
+                      InstanceMethod("setSelectionPassiveMode", &SelectionHook::SetSelectionPassiveMode),
+                      InstanceMethod("getCurrentSelection", &SelectionHook::GetCurrentSelection),
++                     InstanceMethod("setCopySamplingEnabled", &SelectionHook::SetCopySamplingEnabled),
++                     InstanceMethod("getCopyState", &SelectionHook::GetCopyState),
+                      InstanceMethod("writeToClipboard", &SelectionHook::WriteToClipboard),
+                      InstanceMethod("readFromClipboard", &SelectionHook::ReadFromClipboard),
+                      InstanceMethod("macIsProcessTrusted", &SelectionHook::MacIsProcessTrusted),
+@@ -803,6 +812,31 @@
+  * thread, and returns null when nothing non-blank was retrieved. It works before
+  * start() as long as accessibility permission is granted.
+  */
++static Napi::Object MakeCopyState(Napi::Env env, pid_t source, int64_t sequence)
++{
++    auto result = Napi::Object::New(env);
++    result.Set("source", Napi::String::New(env, std::to_string(source)));
++    result.Set("sequence", Napi::Number::New(env, sequence));
++    return result;
++}
++
++Napi::Value SelectionHook::GetCopyState(const Napi::CallbackInfo &info)
++{
++    const auto source = [[NSWorkspace sharedWorkspace] frontmostApplication].processIdentifier;
++    const auto sequence = GetClipboardSequence();
++    if (!source || sequence < 0)
++        return info.Env().Null();
++    return MakeCopyState(info.Env(), source, sequence);
++}
++
++Napi::Value SelectionHook::SetCopySamplingEnabled(const Napi::CallbackInfo &info)
++{
++    const bool enabled = info[0].ToBoolean().Value();
++    const bool available = !enabled || keyboard_monitoring_active.load();
++    copy_sampling_enabled.store(enabled && available, std::memory_order_relaxed);
++    return Napi::Boolean::New(info.Env(), available);
++}
++
+ Napi::Value SelectionHook::GetCurrentSelection(const Napi::CallbackInfo &info)
+ {
+     Napi::Env env = info.Env();
+@@ -1026,7 +1060,6 @@
+     // The matching CFRelease() is done by StopMouseKeyboardEventThread() after join().
+     eventRunLoop = CFRunLoopGetCurrent();
+     CFRetain(eventRunLoop);
+-    eventRunLoopPromise.set_value(eventRunLoop);
+ 
+     // Create mouse event tap for global mouse monitoring
+     CGEventMask mouseMask = CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
+@@ -1060,8 +1093,12 @@
+         CGEventTapEnable(keyboardEventTap, true);
+     }
+ 
++    keyboard_monitoring_active.store(keyboardEventTap != nullptr);
++    eventRunLoopPromise.set_value(eventRunLoop);
++
+     // Run the event loop - this will block until CFRunLoopStop() is called
+     CFRunLoopRun();
++    keyboard_monitoring_active.store(false);
+ 
+     // Cleanup after run loop finishes
+     if (mouseEventTap)
+@@ -1427,6 +1464,12 @@
+     keyboardEventObj.Set(Napi::String::New(env, "vkCode"), Napi::Number::New(env, vkCode));
+     keyboardEventObj.Set(Napi::String::New(env, "sys"), Napi::Boolean::New(env, isSysKey));
+     keyboardEventObj.Set(Napi::String::New(env, "flags"), Napi::Number::New(env, pKeyboardEvent->flags));
++    if (pKeyboardEvent->copySource && pKeyboardEvent->clipboardSequence >= 0)
++    {
++        auto sample = MakeCopyState(env, pKeyboardEvent->copySource, pKeyboardEvent->clipboardSequence);
++        sample.Set("timestampMs", Napi::Number::New(env, pKeyboardEvent->copyTimestampMs));
++        keyboardEventObj.Set("copySample", sample);
++    }
+     function.Call({keyboardEventObj});
+ 
+     delete pKeyboardEvent;
+@@ -1621,6 +1664,22 @@
+     KeyboardEventContext *keyboardEventCtx =
+         new KeyboardEventContext{.event = type, .keyCode = keyCode, .flags = flags};
+ 
++    // Snapshot the version at the passive tap before queueing the JavaScript event.
++    constexpr CGEventFlags copyModifiers = kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
++        kCGEventFlagMaskAlternate | kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn;
++    if (hook->copy_sampling_enabled.load(std::memory_order_relaxed) && type == kCGEventKeyDown &&
++        keyCode == kVK_ANSI_C && (flags & copyModifiers) == kCGEventFlagMaskCommand &&
++        !CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) &&
++        CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) != getpid())
++    {
++        @autoreleasepool
++        {
++            keyboardEventCtx->copyTimestampMs = CGEventGetTimestamp(event) / 1000000.0;
++            keyboardEventCtx->copySource = [[NSWorkspace sharedWorkspace] frontmostApplication].processIdentifier;
++            keyboardEventCtx->clipboardSequence = GetClipboardSequence();
++        }
++    }
++
+     // Send to main thread for processing
+     if (hook->keyboard_tsfn.NonBlockingCall(keyboardEventCtx, ProcessKeyboardEvent) != napi_ok)
+     {
+--- a/src/windows/selection_hook.cc
++++ b/src/windows/selection_hook.cc
+@@ -118,6 +118,9 @@
+     DWORD vkCode;    ///< Virtual key code
+     DWORD scanCode;  ///< Hardware scan code
+     DWORD flags;     ///< Additional flags for the key event
++    double copyTimestampMs = 0;
++    int64_t clipboardSequence = -1;
++    HWND copySource = nullptr;
+ };
+ 
+ class SelectionHook;
+@@ -170,6 +173,10 @@
+     void SetFineTunedList(const Napi::CallbackInfo &info);
+     void SetSelectionPassiveMode(const Napi::CallbackInfo &info);
+     Napi::Value GetCurrentSelection(const Napi::CallbackInfo &info);
++    Napi::Value SetCopySamplingEnabled(const Napi::CallbackInfo &info);
++    Napi::Value GetCopyState(const Napi::CallbackInfo &info);
++    std::atomic<bool> copy_sampling_enabled{false};
++    std::atomic<bool> keyboard_monitoring_active{false};
+     Napi::Value WriteToClipboard(const Napi::CallbackInfo &info);
+     Napi::Value ReadFromClipboard(const Napi::CallbackInfo &info);
+ 
+@@ -476,6 +483,8 @@
+                      InstanceMethod("setFineTunedList", &SelectionHook::SetFineTunedList),
+                      InstanceMethod("setSelectionPassiveMode", &SelectionHook::SetSelectionPassiveMode),
+                      InstanceMethod("getCurrentSelection", &SelectionHook::GetCurrentSelection),
++                     InstanceMethod("setCopySamplingEnabled", &SelectionHook::SetCopySamplingEnabled),
++                     InstanceMethod("getCopyState", &SelectionHook::GetCopyState),
+                      InstanceMethod("writeToClipboard", &SelectionHook::WriteToClipboard),
+                      InstanceMethod("readFromClipboard", &SelectionHook::ReadFromClipboard)});
+ 
+@@ -644,6 +653,31 @@
+  * semantics or capability. Routing this call through a worker with a synchronous wait
+  * also requires a separate reentrancy, deadlock, and compatibility review.
+  */
++static Napi::Object MakeCopyState(Napi::Env env, HWND source, DWORD sequence)
++{
++    auto result = Napi::Object::New(env);
++    result.Set("source", Napi::String::New(env, std::to_string(reinterpret_cast<uintptr_t>(source))));
++    result.Set("sequence", Napi::Number::New(env, sequence));
++    return result;
++}
++
++Napi::Value SelectionHook::GetCopyState(const Napi::CallbackInfo &info)
++{
++    const auto source = GetForegroundWindow();
++    const auto sequence = GetClipboardSequenceNumber();
++    if (!source || sequence == 0)
++        return info.Env().Null();
++    return MakeCopyState(info.Env(), source, sequence);
++}
++
++Napi::Value SelectionHook::SetCopySamplingEnabled(const Napi::CallbackInfo &info)
++{
++    const bool enabled = info[0].ToBoolean().Value();
++    const bool available = !enabled || keyboard_monitoring_active.load();
++    copy_sampling_enabled.store(enabled && available, std::memory_order_relaxed);
++    return Napi::Boolean::New(info.Env(), available);
++}
++
+ Napi::Value SelectionHook::GetCurrentSelection(const Napi::CallbackInfo &info)
+ {
+     Napi::Env env = info.Env();
+@@ -1161,6 +1195,9 @@
+     auto vkCode = pKeyboardEvent->vkCode;
+     auto scanCode = pKeyboardEvent->scanCode;
+     auto flags = pKeyboardEvent->flags;
++    const HWND copySource = pKeyboardEvent->copySource;
++    const auto clipboardSequence = pKeyboardEvent->clipboardSequence;
++    const auto copyTimestampMs = pKeyboardEvent->copyTimestampMs;
+ 
+     delete pKeyboardEvent;
+ 
+@@ -1198,6 +1235,12 @@
+         resultObj.Set(Napi::String::New(env, "sys"), Napi::Boolean::New(env, isSysKey));
+         resultObj.Set(Napi::String::New(env, "scanCode"), Napi::Number::New(env, scanCode));
+         resultObj.Set(Napi::String::New(env, "flags"), Napi::Number::New(env, flags));
++        if (copySource && clipboardSequence > 0)
++        {
++            auto sample = MakeCopyState(env, copySource, static_cast<DWORD>(clipboardSequence));
++            sample.Set("timestampMs", Napi::Number::New(env, copyTimestampMs));
++            resultObj.Set("copySample", sample);
++        }
+         function.Call({resultObj});
+     }
+ }
+@@ -1558,7 +1601,7 @@
+ 
+     // Force Windows to create this thread's message queue before Start() returns.
+     PeekMessageW(&msg, NULL, WM_USER, WM_USER, PM_NOREMOVE);
+-    SetEvent(mouse_keyboard_ready_event);
++
+ 
+     HHOOK mouseHook = SetWindowsHookEx(WH_MOUSE_LL, MouseHookCallback, NULL, 0);
+     HHOOK keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, KeyboardHookCallback, NULL, 0);
+@@ -1571,6 +1614,9 @@
+     {
+         fprintf(stderr, "[selection-hook] SetWindowsHookEx(WH_KEYBOARD_LL) failed, error: %lu\n", GetLastError());
+     }
++
++    keyboard_monitoring_active.store(keyboardHook != nullptr);
++    SetEvent(mouse_keyboard_ready_event);
+ 
+     // Wait for either a sticky stop request or input for the hook message queue.
+     DWORD waitFlags = MWMO_INPUTAVAILABLE;
+@@ -1610,6 +1656,7 @@
+         mouseHook = NULL;
+     }
+ 
++    keyboard_monitoring_active.store(false);
+     if (keyboardHook != NULL)
+     {
+         UnhookWindowsHookEx(keyboardHook);
+@@ -1747,15 +1794,35 @@
+  */
+ LRESULT CALLBACK SelectionHook::KeyboardHookCallback(int nCode, WPARAM wParam, LPARAM lParam)
+ {
+-    if (nCode == HC_ACTION && currentInstance && !currentInstance->IsRetrievalInFlight())
++    if (nCode == HC_ACTION && currentInstance)
+     {
+         KBDLLHOOKSTRUCT *pKeyInfo = (KBDLLHOOKSTRUCT *)lParam;
++        const bool samplePhysicalInput = currentInstance->copy_sampling_enabled.load(std::memory_order_relaxed) &&
++            !(pKeyInfo->flags & LLKHF_INJECTED);
++        // Deliver physical key releases and modifiers during selection retrieval
++        // while copy sampling is enabled. The retrieval's injected keys remain suppressed.
++        if (!samplePhysicalInput && currentInstance->IsRetrievalInFlight())
++            return CallNextHookEx(NULL, nCode, wParam, lParam);
+         auto pKeyboardEvent = new KeyboardEventContext();
+         pKeyboardEvent->event = wParam;
+         pKeyboardEvent->vkCode = pKeyInfo->vkCode;
+         pKeyboardEvent->scanCode = pKeyInfo->scanCode;
+         pKeyboardEvent->flags = pKeyInfo->flags;
+ 
++        // At C down, modifier state belongs to the preceding input events.
++        if (samplePhysicalInput && wParam == WM_KEYDOWN && pKeyInfo->vkCode == 'C' &&
++            !(GetAsyncKeyState('C') & 0x8000) &&
++            (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
++            !((GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_MENU) |
++               GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000))
++        {
++            const ULONGLONG now = GetTickCount64();
++            const DWORD eventAge = static_cast<DWORD>(now) - pKeyInfo->time;
++            pKeyboardEvent->copyTimestampMs = now - eventAge;
++            pKeyboardEvent->copySource = GetForegroundWindow();
++            pKeyboardEvent->clipboardSequence = GetClipboardSequenceNumber();
++        }
++
+         if (currentInstance->keyboard_tsfn.NonBlockingCall(pKeyboardEvent, ProcessKeyboardEvent) != napi_ok)
+         {
+             delete pKeyboardEvent;  // Queue full or closing, callback won't fire, prevent leak

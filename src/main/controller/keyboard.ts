@@ -45,6 +45,7 @@ export class KeyboardController extends BaseController {
     if (this.captureOwner === owner) return true
     if (this.captureOwner) return false
     this.runtime.shortcutRegister.suspendAllShortCuts()
+    this.runtime.actions.doubleCopyLookup.setSuspended(true)
 
     const sender = event.sender
     const release = (): void => {
@@ -54,6 +55,7 @@ export class KeyboardController extends BaseController {
       this.captureOwner = undefined
       this.releaseCapture = undefined
       this.runtime.shortcutRegister.resumeAllShortCuts()
+      this.runtime.actions.doubleCopyLookup.setSuspended(false)
     }
     this.captureOwner = owner
     this.releaseCapture = release

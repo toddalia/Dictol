@@ -30,7 +30,11 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useDictionaryGroups } from '@/hooks/use-dictionary-groups'
-import { useWordCaptureStatus, wordCaptureStatusQueryKey } from '@/hooks/use-word-capture-shortcuts'
+import {
+  useSetDoubleCopyEnabled,
+  useWordCaptureStatus,
+  wordCaptureStatusQueryKey
+} from '@/hooks/use-word-capture-shortcuts'
 
 type WordCaptureStatus = Awaited<ReturnType<typeof window.dictol.wordCapture.getStatus>>
 
@@ -38,6 +42,10 @@ export function WordCaptureSettingsPage(): React.JSX.Element {
   const queryClient = useQueryClient()
   const captureStatusQuery = useWordCaptureStatus()
   const captureStatus = captureStatusQuery.data
+  const doubleCopyMutation = useSetDoubleCopyEnabled()
+  const doubleCopyLabel =
+    window.dictol.platform === 'darwin' ? '按两次 ⌘C 查词或翻译' : '按两次 Ctrl+C 查词或翻译'
+  const doubleCopyError = doubleCopyMutation.error?.message ?? doubleCopyMutation.data?.error
   const [savingSelectionLookup, setSavingSelectionLookup] = useState(false)
   const [savingSelectionGroup, setSavingSelectionGroup] = useState(false)
   const [selectionGroupPickerOpen, setSelectionGroupPickerOpen] = useState(false)
@@ -179,6 +187,24 @@ export function WordCaptureSettingsPage(): React.JSX.Element {
                 role="alert"
               >
                 {selectionGroupError}
+              </p>
+            )}
+            <SettingsRow label={doubleCopyLabel} description="单词优先查取词组，多词直接翻译">
+              <Switch
+                aria-label={doubleCopyLabel}
+                aria-describedby={doubleCopyError ? 'double-copy-error' : undefined}
+                checked={captureStatus.lookupOnDoubleCopy}
+                disabled={doubleCopyMutation.isPending}
+                onCheckedChange={(enabled) => doubleCopyMutation.mutate(enabled)}
+              />
+            </SettingsRow>
+            {doubleCopyError && (
+              <p
+                className="border-b border-border bg-card px-4 py-3 text-xs text-destructive"
+                id="double-copy-error"
+                role="alert"
+              >
+                {doubleCopyError}
               </p>
             )}
             <div className="border-b border-border bg-card px-4 py-3 last:border-b-0">
