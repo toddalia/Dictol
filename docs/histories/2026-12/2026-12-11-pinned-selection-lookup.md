@@ -5,17 +5,16 @@
 
 ## 结果与改动
 
-- `src/main/controller/selection-toolbar.ts`：置顶且可见的查词弹窗直接接收外部选区更新，读取新上下文；跳过工具栏，保留应用内部选择过滤。
-- `src/main/action/selection-explanation.ts`：跟随查询保留词典、AI、语境模式，沿用窗口位置；新选区无上下文时语境模式明确报错；AI 查询返回词典时使用新词和新上下文。
-- `src/main/app-runtime.ts`：置顶临时启用实时 selection-hook，取消置顶或关闭恢复原设置，保留排除应用规则，不修改持久配置。
-- 取消置顶同时取消对应的跟随更新及 AI 请求，旧响应不能覆盖当前状态；不取消后来主动发起的查询。AI 已返回部分内容时也明确显示取消状态。
-- 补充 `tests/main/popup-context-lookup.test.cjs`、`selection-toolbar-lifecycle.test.cjs`、`double-copy-runtime.test.cjs`，并更新 `explanation-movement.test.cjs` 的运行时替身。
-- 原因：原有选区事件仅显示工具栏，查词入口固定进入词典模式，监听启停也未考虑置顶状态。本次复用现有选区上下文捕获和查询版本机制接通这些环节。
+- `src/main/controller/selection-toolbar.ts`：外部选区更新直接进入可见的置顶查词弹窗，不显示划词工具栏；Dictol 自身窗口获得焦点时不触发自动查询。
+- `src/main/action/selection-explanation.ts`：跟随查询保留当前词典、AI 或语境模式，保持置顶窗口的位置；语境模式无法取得新选区上下文时显示错误，返回词典时使用当前词和上下文。复用 `lookupVersion` 保证新查询替换旧查询。
+- `src/main/app-runtime.ts`：根据划词设置和置顶状态配置 selection-hook。置顶期间临时启用实时选区监听，取消置顶或关闭后恢复原配置，保留排除应用规则，不修改持久设置。
+- 取消置顶停止跟随后续选区，当前上下文读取、词典及 AI 查询继续完成；关闭弹窗仍结束当前查询。
+- 相关测试覆盖模式与语境更新、迟到结果、选区路由、窗口移动及监听配置恢复。
 
 ## 验证与剩余事项
 
-- `npm run typecheck`：通过。
-- 计划中记录的 9 组 `node --test` 回归：80 项通过，0 失败；覆盖三种模式、同词不同语境、取消与重新置顶、迟到结果、主动查询隔离及监听设置恢复。
+- `npm run typecheck:node`：通过。
+- [执行计划](../../exec-plans/completed/2026-12/2026-12-11-pinned-selection-lookup.md)中列出的 4 组 `node --test` 回归：48 项通过，0 失败。
 - 改动源文件及测试文件的 `npx eslint`、`npx prettier --check`：通过。
-- 独立只读检查发现的流式 AI 取消状态问题已修复，定向复核通过。
+- `git diff --check`：通过。
 - 未实测 macOS / Windows 外部应用中的原生事件、焦点和权限；测试在系统和服务边界使用替身。
