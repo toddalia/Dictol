@@ -30,7 +30,7 @@
     "db:generate": "drizzle-kit generate",
     "ecdict:build": "node scripts/build-ecdict.mjs",
     "adblock:build": "node scripts/build-adblock.mjs",
-    "postinstall": "node native/selection-hook/install.mjs && electron-builder install-app-deps",
+    "postinstall": "electron-builder install-app-deps",
     "build:win": "node scripts/build-win.mjs",
     "build:mac": "node scripts/build-mac.mjs x64",
     "build:mac-arm64": "node scripts/build-mac.mjs arm64"
@@ -62,7 +62,7 @@
     "postcss": "^8.5.25",
     "postcss-selector-parser": "^7.1.6",
     "postcss-value-parser": "^4.2.0",
-    "selection-hook": "2.1.2",
+    "selection-hook": "^2.1.2",
     "sharp": "0.35.5"
   },
   "devDependencies": {

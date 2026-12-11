@@ -241,29 +241,26 @@ export class AppRuntime {
     this.adBlockService.initialize()
     this.initWindowManager()
     this.initSelectionHook(config)
+    this.actions.doubleCopyLookup.setEnabled(config.featureFlags.lookupOnDoubleCopy)
     this.registerGlobalShortCuts(config)
     this.initialized = true
   }
 
-  private initSelectionHook(config: AppConfig): boolean {
-    const doubleCopyEnabled = config.featureFlags.lookupOnDoubleCopy
+  private initSelectionHook(config: AppConfig): void {
     if (
       !config.featureFlags.lookupWordOnSelection &&
-      !doubleCopyEnabled &&
       !config.shortcuts.lookupWordOnShortcut &&
       !config.shortcuts.translateSelection
     ) {
-      this.actions.doubleCopyLookup.setEnabled(false)
       this.selectionHookService.stop()
-      return true
+      return
     }
 
     const capabilities = this.selectionHookService.getCapabilities()
     if (!capabilities.supported) {
-      this.actions.doubleCopyLookup.setEnabled(false)
       this.selectionHookService.stop()
       console.warn('Selection hook is unsupported in the current environment', capabilities)
-      return !doubleCopyEnabled
+      return
     }
 
     // 仅划词工具栏功能依赖 passiveMode=false，其他功能均可在 passiveMode=true 下工作
@@ -275,16 +272,12 @@ export class AppRuntime {
     if (!status.running) {
       console.warn('Selection hook is unavailable; continuing without cross-app lookup')
     }
-    return this.actions.doubleCopyLookup.setEnabled(doubleCopyEnabled)
   }
 
   restartDoubleCopyLookup(): boolean {
-    const config = this.appConfig.load()
-    if (this.initSelectionHook(config)) return true
-    // A running mouse hook may have started before keyboard monitoring was granted.
-    if (!this.selectionHookService.getStatus().running) return false
-    this.selectionHookService.stop()
-    return this.initSelectionHook(config)
+    return this.actions.doubleCopyLookup.setEnabled(
+      this.appConfig.load().featureFlags.lookupOnDoubleCopy
+    )
   }
 
   private registerGlobalShortCuts(config: AppConfig): void {
@@ -439,6 +432,7 @@ export class AppRuntime {
     this.shortcutRegister.unregister(REPLACE_EDITABLE_SELECTION_SHORTCUT)
     const config = this.appConfig.load()
     this.initSelectionHook(config)
+    this.actions.doubleCopyLookup.setEnabled(config.featureFlags.lookupOnDoubleCopy)
     this.registerGlobalShortCuts(config)
   }
 

@@ -47,7 +47,10 @@ const buildWindows = (targetTriple) => {
     'readAccessibleSelection',
     'captureEditableSelection',
     'replaceEditableSelection',
-    'releaseEditableSelection'
+    'releaseEditableSelection',
+    'startDoubleCopyMonitor',
+    'stopDoubleCopyMonitor',
+    'getCopyState'
   ]
   if (!requiredExports.every((name) => binary.includes(Buffer.from(name)))) {
     throw new Error(`Windows Accessibility addon is missing required exports: ${outputPath}`)

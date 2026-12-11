@@ -28,6 +28,7 @@ const objectDirectory = join(packageRoot, 'target', `macos-${targetArch}`)
 mkdirSync(objectDirectory, { recursive: true })
 const bridgeObject = join(objectDirectory, 'accessibility.o')
 const editableObject = join(objectDirectory, 'editable_replacement.o')
+const doubleCopyObject = join(objectDirectory, 'double_copy.o')
 const addonObject = join(objectDirectory, 'addon.o')
 const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {
   encoding: 'utf8'
@@ -69,6 +70,21 @@ execFileSync(
   { stdio: 'inherit' }
 )
 execFileSync(
+  'clang',
+  [
+    '-x',
+    'objective-c',
+    '-c',
+    join(sourceRoot, 'double_copy.m'),
+    '-o',
+    doubleCopyObject,
+    ...commonArgs,
+    '-fobjc-arc',
+    '-fblocks'
+  ],
+  { stdio: 'inherit' }
+)
+execFileSync(
   'clang++',
   [
     '-std=c++17',
@@ -99,6 +115,7 @@ execFileSync(
     `-mmacosx-version-min=${deploymentTarget}`,
     bridgeObject,
     editableObject,
+    doubleCopyObject,
     addonObject,
     '-framework',
     'ApplicationServices',

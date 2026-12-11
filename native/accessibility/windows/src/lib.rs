@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod ui_automation;
+mod double_copy;
 mod editable_replacement;
 
 use napi::bindgen_prelude::AsyncTask;
@@ -270,3 +271,31 @@ impl Task for ReleaseEditableSelectionTask {
 pub fn release_editable_selection(session_id: String) -> AsyncTask<ReleaseEditableSelectionTask> {
     AsyncTask::new(ReleaseEditableSelectionTask { session_id })
 }
+
+#[napi(object)]
+pub struct CopyState {
+    pub source: String,
+    pub sequence: f64,
+}
+
+#[cfg(windows)]
+#[napi(js_name = "startDoubleCopyMonitor")]
+pub fn start_double_copy_monitor(env: Env, listener: double_copy::DoubleCopyListener) -> Result<bool> {
+    double_copy::start(env, listener)
+}
+
+#[cfg(windows)]
+#[napi(js_name = "stopDoubleCopyMonitor")]
+pub fn stop_double_copy_monitor(env: Env) -> Result<()> {
+    double_copy::stop(env)
+}
+
+#[cfg(windows)]
+#[napi(js_name = "getCopyState")]
+pub fn get_copy_state() -> Option<CopyState> {
+    double_copy::read_copy_state().map(double_copy::to_js)
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/native/accessibility/windows/double-copy.rs"]
+mod double_copy_tests;

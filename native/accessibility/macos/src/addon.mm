@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 
+#include "double_copy.h"
 #include "editable_replacement.h"
 
 // The Objective-C bridge allocates a UTF-8 JSON buffer; the caller must free it.
@@ -253,6 +254,134 @@ static napi_value release_editable_selection(napi_env env, napi_callback_info in
     return schedule_lookup(env, work, "releaseEditableSelection");
 }
 
+static napi_threadsafe_function g_double_copy_tsfn = nullptr;
+static napi_env g_double_copy_env = nullptr;
+static bool g_double_copy_cleanup_registered = false;
+
+static void deliver_double_copy_event(napi_env env, napi_value js_cb, void *, void *data) {
+    auto *payload = static_cast<DictolCopyState *>(data);
+    if (!payload) return;
+    DictolCopyState sample = *payload;
+    delete payload;
+    if (!env || !js_cb) return;
+
+    napi_value obj, source_val, sequence_val, receiver;
+    std::string source_str = std::to_string(sample.source_pid);
+    if (napi_create_object(env, &obj) != napi_ok ||
+        napi_create_string_utf8(env, source_str.c_str(), source_str.size(), &source_val) != napi_ok ||
+        napi_create_double(env, static_cast<double>(sample.sequence), &sequence_val) != napi_ok ||
+        napi_set_named_property(env, obj, "source", source_val) != napi_ok ||
+        napi_set_named_property(env, obj, "sequence", sequence_val) != napi_ok ||
+        napi_get_undefined(env, &receiver) != napi_ok) {
+        return;
+    }
+    napi_call_function(env, receiver, js_cb, 1, &obj, nullptr);
+}
+
+static void on_native_double_copy(DictolCopyState sample, void *context) {
+    auto tsfn = static_cast<napi_threadsafe_function>(context);
+    if (!tsfn) return;
+    auto *payload = new DictolCopyState(sample);
+    if (napi_call_threadsafe_function(tsfn, payload, napi_tsfn_nonblocking) != napi_ok) {
+        delete payload;
+    }
+}
+
+static void teardown_double_copy_monitor(napi_threadsafe_function_release_mode mode) {
+    dictol_mac_stop_double_copy_monitor();
+    if (g_double_copy_tsfn) {
+        napi_release_threadsafe_function(g_double_copy_tsfn, mode);
+        g_double_copy_tsfn = nullptr;
+    }
+}
+
+static void cleanup_double_copy_hook(void *arg) {
+    if (g_double_copy_env == static_cast<napi_env>(arg)) {
+        g_double_copy_cleanup_registered = false;
+        g_double_copy_env = nullptr;
+        teardown_double_copy_monitor(napi_tsfn_abort);
+    }
+}
+
+static napi_value start_double_copy_monitor(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_valuetype cb_type = napi_undefined;
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok ||
+        argc < 1 ||
+        napi_typeof(env, argv[0], &cb_type) != napi_ok ||
+        cb_type != napi_function) {
+        napi_throw_type_error(env, nullptr, "startDoubleCopyMonitor expects a callback function");
+        return nullptr;
+    }
+
+    teardown_double_copy_monitor(napi_tsfn_release);
+
+    napi_value resource_name;
+    napi_threadsafe_function tsfn = nullptr;
+    if (napi_create_string_utf8(env, "DoubleCopyMonitor", NAPI_AUTO_LENGTH, &resource_name) != napi_ok ||
+        napi_create_threadsafe_function(env, argv[0], nullptr, resource_name, 32, 1,
+                                        nullptr, nullptr, nullptr,
+                                        deliver_double_copy_event, &tsfn) != napi_ok) {
+        napi_throw_error(env, nullptr, "Could not create double-copy callback");
+        return nullptr;
+    }
+    napi_unref_threadsafe_function(env, tsfn);
+
+    bool started = dictol_mac_start_double_copy_monitor(on_native_double_copy, tsfn);
+    if (!started) {
+        napi_release_threadsafe_function(tsfn, napi_tsfn_abort);
+        napi_value result;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+
+    g_double_copy_tsfn = tsfn;
+    if (!g_double_copy_cleanup_registered) {
+        g_double_copy_env = env;
+        if (napi_add_env_cleanup_hook(env, cleanup_double_copy_hook, env) == napi_ok) {
+            g_double_copy_cleanup_registered = true;
+        }
+    }
+
+    napi_value result;
+    napi_get_boolean(env, true, &result);
+    return result;
+}
+
+static napi_value stop_double_copy_monitor(napi_env env, napi_callback_info) {
+    if (g_double_copy_cleanup_registered && g_double_copy_env == env) {
+        napi_remove_env_cleanup_hook(env, cleanup_double_copy_hook, env);
+        g_double_copy_cleanup_registered = false;
+        g_double_copy_env = nullptr;
+    }
+    teardown_double_copy_monitor(napi_tsfn_release);
+    napi_value undefined_value;
+    napi_get_undefined(env, &undefined_value);
+    return undefined_value;
+}
+
+static napi_value get_copy_state(napi_env env, napi_callback_info) {
+    DictolCopyState state = {0, -1};
+    if (!dictol_mac_get_copy_state(&state)) {
+        napi_value null_value;
+        napi_get_null(env, &null_value);
+        return null_value;
+    }
+    napi_value obj, source_val, sequence_val;
+    std::string source_str = std::to_string(state.source_pid);
+    if (napi_create_object(env, &obj) != napi_ok ||
+        napi_create_string_utf8(env, source_str.c_str(), source_str.size(), &source_val) != napi_ok ||
+        napi_create_double(env, static_cast<double>(state.sequence), &sequence_val) != napi_ok ||
+        napi_set_named_property(env, obj, "source", source_val) != napi_ok ||
+        napi_set_named_property(env, obj, "sequence", sequence_val) != napi_ok) {
+        napi_value null_value;
+        napi_get_null(env, &null_value);
+        return null_value;
+    }
+    return obj;
+}
+
 static napi_value initialize(napi_env env, napi_value exports) {
     napi_property_descriptor properties[] = {
         {"readAccessibleText", nullptr, read_accessible_text, nullptr, nullptr, nullptr,
@@ -264,9 +393,15 @@ static napi_value initialize(napi_env env, napi_value exports) {
         {"replaceEditableSelection", nullptr, replace_editable_selection, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"releaseEditableSelection", nullptr, release_editable_selection, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"startDoubleCopyMonitor", nullptr, start_double_copy_monitor, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"stopDoubleCopyMonitor", nullptr, stop_double_copy_monitor, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"getCopyState", nullptr, get_copy_state, nullptr, nullptr, nullptr,
          napi_default, nullptr}
     };
-    napi_define_properties(env, exports, 5, properties);
+    napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
     return exports;
 }
 

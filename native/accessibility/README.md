@@ -27,6 +27,17 @@ The package exports the same API on macOS and Windows:
 - AI lookups pass `includeContext: true`: macOS can join adjacent inline
   Accessibility text nodes, while Windows returns the containing UI Automation
   paragraph for shared sentence extraction in the main process.
+- `startDoubleCopyMonitor(listener)`, `stopDoubleCopyMonitor()`, and `getCopyState()`
+  passively detect two `Cmd+C` (macOS) or `Ctrl+C` (Windows) presses within 300 ms
+  inside the native hook thread and emit the baseline `{ source, sequence }` on the
+  second `C` key release without forwarding general keyboard traffic to JavaScript.
+  Start returns only after the OS hook is installed, or `false` when unavailable
+  (including missing macOS input permission). Stop joins the hook thread; environment
+  teardown also releases it. `getCopyState()` works independently of monitor lifetime.
+  macOS resets the gesture on mouse down; Windows uses only a keyboard hook.
+  Both ignore synthetic copy events and key repeat. No input is intercepted.
+  This event filtering applies to the double-copy monitor. When enabled for selection
+  features, the unmodified selection-hook dependency still forwards its own keyboard events.
 - macOS uses the Objective-C Accessibility bridge and a direct Node-API addon.
 - Windows uses the existing Rust UI Automation implementation with napi-rs.
 
@@ -50,3 +61,18 @@ clang -fobjc-arc -fblocks tests/native/accessibility/macos/ax-fallback.m \
 
 The same command with `tests/native/accessibility/macos/selection-context.m`
 checks bounded selection context and UTF-16 offsets.
+
+Double-copy regression checks:
+
+```sh
+clang -fobjc-arc -fblocks tests/native/accessibility/macos/double-copy.m \
+  -framework ApplicationServices -framework Foundation -framework AppKit \
+  -o /tmp/dictol-double-copy-macos-tests && /tmp/dictol-double-copy-macos-tests
+cargo test --manifest-path native/accessibility/windows/Cargo.toml --lib --offline --locked
+node --test tests/main/double-copy-lookup.test.cjs tests/main/double-copy-runtime.test.cjs
+node --test tests/native/macos/double-copy-monitor-startup.cjs
+```
+
+The macOS startup check requires a desktop session with input monitoring permission.
+Windows hook installation and real keyboard delivery require a Windows desktop test;
+cross-compilation and host-side Rust state-machine tests do not cover OS delivery.

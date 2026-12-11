@@ -67,3 +67,14 @@ export declare function replaceEditableSelection(
   sessionId: string,
   translatedText: string
 ): Promise<EditableSelectionReplaceResult>
+
+export interface CopyState {
+  source: string
+  sequence: number
+}
+
+export declare function startDoubleCopyMonitor(listener: (sample: CopyState) => void): boolean
+
+export declare function stopDoubleCopyMonitor(): void
+
+export declare function getCopyState(): CopyState | null

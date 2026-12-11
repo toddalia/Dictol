@@ -72,6 +72,13 @@ export interface EditableSelectionReplaceResult {
   failure?: EditableSelectionFailure
 }
 
+export interface CopyState {
+  source: string
+  sequence: number
+}
+
+export type DoubleCopyListener = (sample: CopyState) => void
+
 /** Read the focused application's selection and bounded surrounding text. Offsets are UTF-16. */
 export declare function readAccessibleSelection(
   points?: Array<{ x: number; y: number }>
@@ -95,3 +102,12 @@ export declare function replaceEditableSelection(
 
 /** Release any retained native resources associated with a capture session. */
 export declare function releaseEditableSelection(sessionId: string): Promise<void>
+
+/** Start passive OS double-copy (Cmd+C / Ctrl+C within 300 ms) monitoring. Returns true when active. */
+export declare function startDoubleCopyMonitor(listener: DoubleCopyListener): boolean
+
+/** Stop passive OS double-copy monitoring and release hook resources. */
+export declare function stopDoubleCopyMonitor(): void
+
+/** Read the current foreground source identifier and system clipboard sequence/changeCount. */
+export declare function getCopyState(): CopyState | null

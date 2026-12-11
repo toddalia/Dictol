@@ -7,7 +7,10 @@ const requiredExports = [
   'readAccessibleSelection',
   'captureEditableSelection',
   'replaceEditableSelection',
-  'releaseEditableSelection'
+  'releaseEditableSelection',
+  'startDoubleCopyMonitor',
+  'stopDoubleCopyMonitor',
+  'getCopyState'
 ]
 
 for (const name of requiredExports) {
@@ -21,5 +24,8 @@ module.exports = {
   readAccessibleSelection: addon.readAccessibleSelection,
   captureEditableSelection: addon.captureEditableSelection,
   replaceEditableSelection: addon.replaceEditableSelection,
-  releaseEditableSelection: addon.releaseEditableSelection
+  releaseEditableSelection: addon.releaseEditableSelection,
+  startDoubleCopyMonitor: addon.startDoubleCopyMonitor,
+  stopDoubleCopyMonitor: addon.stopDoubleCopyMonitor,
+  getCopyState: addon.getCopyState
 }
