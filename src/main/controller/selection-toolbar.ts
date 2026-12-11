@@ -20,7 +20,6 @@ import {
 import { SELECTION_EXPLANATION_MAX_WORD_LENGTH } from '../../shared/selection-explanation'
 import type {
   CapturedSelection,
-  KeyDownListener,
   MouseDownListener,
   MouseWheelListener,
   SelectionListener
@@ -71,7 +70,6 @@ export class SelectionToolbarController extends BaseController {
   private inactivityTimer: ReturnType<typeof setTimeout> | undefined
   private nativeMenu: Menu | undefined
   private nativeMenuOpen = false
-  private lookupKeyDownUnsubscribe: (() => void) | undefined
   private mouseWheelUnsubscribe: (() => void) | undefined
   private globalMouseDownUnsubscribe: (() => void) | undefined
 
@@ -143,11 +141,6 @@ export class SelectionToolbarController extends BaseController {
     this.hideSelectionWindowsOutside(point)
   }
 
-  private readonly handleLookupKeyDown: KeyDownListener = (): void => {
-    if (this.nativeMenu || this.nativeMenuOpen) return
-    this.cancelPendingLookup()
-  }
-
   private readonly handleMouseWheel: MouseWheelListener = (): void => {
     // Keep the explanation document scrollable. Only the short-lived selection
     // toolbar is dismissed by a global scroll gesture.
@@ -164,9 +157,6 @@ export class SelectionToolbarController extends BaseController {
     this.currentCapture = undefined
     this.hideToolbar()
     this.pendingLookup = capture
-    this.lookupKeyDownUnsubscribe = this.runtime.selectionHookService.onKeyDown(
-      this.handleLookupKeyDown
-    )
     this.refreshDismissSubscriptions()
     try {
       await this.explanation.lookupSelection(
@@ -187,8 +177,6 @@ export class SelectionToolbarController extends BaseController {
   private cancelPendingLookup(): void {
     if (!this.pendingLookup) return
     this.pendingLookup = undefined
-    this.lookupKeyDownUnsubscribe?.()
-    this.lookupKeyDownUnsubscribe = undefined
     this.refreshDismissSubscriptions()
   }
 

@@ -223,6 +223,8 @@ for (const platform of ['darwin', 'win32']) {
       const event = { sender: windows[0].webContents }
       ipcMain.emit('selection-toolbar:explain', event)
       ipcMain.emit('selection-toolbar:explain', event)
+      assert.equal(subscriptions.listenerCount('keyboard'), 0)
+      subscriptions.emit('keyboard', { uniKey: 'x' })
       assert.deepEqual(
         contextCaptures.map(({ text }) => text),
         ['word']
@@ -242,22 +244,49 @@ for (const platform of ['darwin', 'win32']) {
         source: 'shortcut',
         selection: { text: 'shortcut', programName: 'Test' }
       })
+      assert.equal(subscriptions.listenerCount('keyboard'), 0)
+      subscriptions.emit('keyboard', { uniKey: 'd' })
       assert.deepEqual(
         contextCaptures.map(({ text }) => text),
         ['word', 'shortcut']
       )
       await new Promise(setImmediate)
       assert.equal(lookups.length, 1)
-      resolveContext(undefined)
+      const shortcutContext = {
+        word: 'shortcut',
+        sentence: 'A shortcut in context.',
+        context: 'A shortcut in context.'
+      }
+      resolveContext(shortcutContext)
       await new Promise(setImmediate)
-      assert.deepEqual(lookups[1], { word: 'shortcut', context: undefined })
+      assert.deepEqual(lookups[1], { word: 'shortcut', context: shortcutContext })
+      assert.equal(subscriptions.eventNames().length, 0)
     } finally {
       toggle(false)
     }
   })
 }
 
-for (const dismiss of ['mouse', 'keyboard', 'wheel']) {
+test('consecutive shortcut lookups show only the latest captured selection', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const { toolbar, explanation } = await setup('darwin', true, ({ text }) =>
+    text === 'first' ? first.promise : second.promise
+  )
+  const lookups = []
+  explanation.showExplanation = async (word) => lookups.push(word)
+  for (const text of ['first', 'second']) {
+    toolbar.handleSelection({ source: 'shortcut', selection: { text, programName: 'Test' } })
+  }
+
+  second.resolve(undefined)
+  await new Promise(setImmediate)
+  first.resolve(undefined)
+  await new Promise(setImmediate)
+  assert.deepEqual(lookups, ['second'])
+})
+
+for (const dismiss of ['mouse', 'wheel']) {
   test(`${dismiss} cancels a selected lookup while context is pending and no explanation is visible`, async () => {
     let resolveContext
     const readContext = () => new Promise((resolve) => (resolveContext = resolve))
@@ -273,9 +302,9 @@ for (const dismiss of ['mouse', 'keyboard', 'wheel']) {
       show(windows[0])
       toolbar.explain({ sender: windows[0].webContents })
       assert.ok(toolbar.pendingLookup)
-      assert.equal(subscriptions.eventNames().length, 3)
+      assert.equal(subscriptions.eventNames().length, 2)
       windows[0].emit('hide')
-      assert.equal(subscriptions.eventNames().length, 3)
+      assert.equal(subscriptions.eventNames().length, 2)
       subscriptions.emit(dismiss, { x: 0, y: 0 })
       assert.equal(toolbar.pendingLookup, undefined)
       resolveContext(undefined)
