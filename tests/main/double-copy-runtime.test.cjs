@@ -21,6 +21,7 @@ function setup() {
     selection: { excludedPrograms: [] }
   }
   runtime.appConfig = { load: () => config }
+  runtime.windowManager = { isSelectionExplanationPinned: () => false }
   runtime.selectionHookService = {
     stop: () => calls.push('stop selection'),
     getCapabilities: () => {
@@ -56,3 +57,30 @@ test('restarting double copy neither stops nor restarts selection monitoring', (
     ['double copy', false]
   ])
 })
+
+for (const shortcut of ['', 'Alt+D']) {
+  test(`pinning enables live selection and unpinning restores ${shortcut ? 'passive mode' : 'a stopped hook'}`, () => {
+    const { runtime, config, calls } = setup()
+    config.shortcuts.lookupWordOnShortcut = shortcut
+    config.selection.excludedPrograms = ['Excluded']
+    let pinned = true
+    runtime.windowManager.isSelectionExplanationPinned = () => pinned
+    runtime.selectionHookService.getCapabilities = () => ({ supported: true })
+    runtime.selectionHookService.start = (options) => {
+      calls.push(options)
+      return { running: true }
+    }
+    runtime.refreshSelectionHook()
+    assert.deepEqual(calls[0], { passiveMode: false, excludedPrograms: ['Excluded'] })
+    pinned = false
+    runtime.refreshSelectionHook()
+    assert.deepEqual(
+      calls[1],
+      shortcut ? { passiveMode: true, excludedPrograms: ['Excluded'] } : 'stop selection'
+    )
+    assert.equal(config.featureFlags.lookupWordOnSelection, false)
+    runtime.disposed = true
+    runtime.refreshSelectionHook()
+    assert.equal(calls.length, 2)
+  })
+}

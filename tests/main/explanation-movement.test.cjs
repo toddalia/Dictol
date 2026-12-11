@@ -40,6 +40,7 @@ async function setup(visible = true, size = { width: 520, height: 600 }, measure
     }
   }
   const action = new compiled.exports.SelectionExplanationAction({
+    refreshSelectionHook: () => undefined,
     windowManager: {
       isSelectionExplanationPinned: () => false,
       toggleSelectionExplanationPinned: () => true

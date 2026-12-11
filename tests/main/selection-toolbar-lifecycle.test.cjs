@@ -57,6 +57,7 @@ async function setup(platform, contextEnabled = false, readContext = async () =>
       }
     },
     restartInputServices: () => {},
+    refreshSelectionHook: () => {},
     shortcutRegister: { isRegistered: () => false },
     selectionHookService: {
       getStatus: () => ({ running: true }),
@@ -68,6 +69,7 @@ async function setup(platform, contextEnabled = false, readContext = async () =>
       onMouseDown: subscribe('mouse')
     },
     windowManager: {
+      isSelectionExplanationPinned: () => false,
       createSelectionToolbarWindow() {
         if (this.selectionToolbarWindow) return this.selectionToolbarWindow
         const window = platform === 'darwin' ? new TestNativeSelectionPanel() : new EventEmitter()
@@ -285,6 +287,51 @@ test('consecutive shortcut lookups show only the latest captured selection', asy
   await new Promise(setImmediate)
   assert.deepEqual(lookups, ['second'])
 })
+
+for (const platform of ['darwin', 'win32']) {
+  test(`${platform}: pinned selection updates bypass the toolbar and stop after unpinning`, async () => {
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    const { runtime, toolbar, explanation, windows, toggle } = await setup(
+      platform,
+      true,
+      ({ text }) => (text === 'first' ? first.promise : second.promise)
+    )
+    let pinned = true
+    let focused = false
+    runtime.windowManager.isSelectionExplanationPinned = () => pinned
+    runtime.windowManager.selectionExplanationWindow = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isFocused: () => focused
+    }
+    const lookups = []
+    explanation.showExplanation = async (word, _dictionary, _options, _open, context) => {
+      lookups.push({ word, context })
+    }
+    toolbar.mount()
+    toggle(false)
+    const select = (text) =>
+      toolbar.handleSelection({ source: 'selection', selection: { text, programName: 'Test' } })
+    select('first')
+    select('second')
+    const context = { word: 'second', sentence: 'The second word.', context: 'The second word.' }
+    second.resolve(context)
+    await new Promise(setImmediate)
+    first.resolve(undefined)
+    await new Promise(setImmediate)
+    assert.deepEqual(lookups, [{ word: 'second', context }])
+    assert.equal(windows.length, 0)
+    focused = true
+    select('inside')
+    focused = false
+    pinned = false
+    select('unpinned')
+    await new Promise(setImmediate)
+    assert.equal(lookups.length, 1)
+    assert.equal(windows.length, 0)
+  })
+}
 
 for (const dismiss of ['mouse', 'wheel']) {
   test(`${dismiss} cancels a selected lookup while context is pending and no explanation is visible`, async () => {

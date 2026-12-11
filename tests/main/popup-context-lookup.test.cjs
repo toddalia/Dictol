@@ -77,7 +77,10 @@ async function setup() {
     }
   }
   view.webContents.getURL = () => view.url
+  let pinned = true
+  const hookRefreshes = []
   const runtime = {
+    refreshSelectionHook: () => hookRefreshes.push(pinned),
     appConfig: { load: () => config },
     dbService: {
       lookupDictionaryEntryGroup: async () => ({
@@ -97,8 +100,9 @@ async function setup() {
       setSelectionExplanationSwitcherVisible(visible) {
         this.switcher = visible
       },
-      isSelectionExplanationPinned: () => true,
-      resetSelectionExplanationPinned() {}
+      isSelectionExplanationPinned: () => pinned,
+      toggleSelectionExplanationPinned: () => (pinned = !pinned),
+      resetSelectionExplanationPinned: () => (pinned = false)
     },
     aiLookupService: {
       start(id, messages, target, onEvent) {
@@ -134,6 +138,7 @@ async function setup() {
     history,
     loads,
     captureCalls,
+    hookRefreshes,
     lookup
   }
 }
@@ -280,6 +285,98 @@ test('late selection context cannot replace a newer lookup or a changed selectio
   assert.equal(action.explanationPayload.ocrSentence, 'New world.')
   await action.lookupSelection('old', {}, Promise.resolve(selection), () => false)
   assert.equal(action.explanationPayload.word, 'world')
+})
+
+for (const mode of ['dictionary', 'ai', 'ocr-ai']) {
+  test(`pinned selection keeps ${mode} mode and uses the new text and context`, async () => {
+    const { action, requests, streams, loads, lookup } = await setup()
+    await lookup()
+    if (mode === 'ai') action.showAiForCurrentWord()
+    if (mode === 'ocr-ai') action.showContextLookup(action.explanationPayload.requestId)
+    const oldRequest = requests[0]
+    const oldStream = streams[0]
+    const context = { word: 'next', sentence: 'The next word.', context: 'The next word. After.' }
+    const pending = action.lookupSelection(
+      'next',
+      {},
+      Promise.resolve(context),
+      () => true,
+      undefined,
+      {
+        preserveMode: true
+      }
+    )
+    await nextTurn()
+    assert.equal(action.explanationPayload.mode, mode)
+    assert.equal(action.explanationPayload.word, 'next')
+    assert.equal(action.explanationPayload.pinned, true)
+    assert.equal(action.explanationPayload.ocrContext, context.context)
+    if (mode === 'ocr-ai') {
+      assert.deepEqual(requests.at(-1).input, context)
+      requests.at(-1).resolve({ wordMeaning: 'new meaning' })
+    }
+    if (mode === 'ai') {
+      assert.equal(streams.at(-1).messages[0].content, 'next')
+      streams.at(-1).onEvent({ type: 'delta', text: 'new meaning' })
+    }
+    await pending
+    oldRequest?.resolve({ wordMeaning: 'stale meaning' })
+    oldStream?.onEvent({ type: 'delta', text: 'stale meaning' })
+    await nextTurn()
+    assert.equal(action.explanationPayload.word, 'next')
+    assert.notEqual(action.explanationPayload.content, 'stale meaning')
+    if (mode !== 'dictionary') {
+      action.returnToDictionary(action.explanationPayload.requestId)
+      await nextTurn()
+      assert.equal(action.explanationPayload.mode, 'dictionary')
+      assert.equal(action.explanationPayload.word, 'next')
+      assert.equal(action.explanationPayload.ocrContext, context.context)
+    }
+    assert.deepEqual(loads, ['1/world', '1/next'])
+  })
+}
+
+test('pinned context mode refreshes the same word in a new range and reports missing context', async () => {
+  const { action, requests, lookup } = await setup()
+  await lookup()
+  action.showContextLookup(action.explanationPayload.requestId)
+  const context = {
+    ...selection,
+    sentence: 'Another world.',
+    context: 'Another world. New context.'
+  }
+  const pending = action.lookupSelection(
+    'world',
+    {},
+    Promise.resolve(context),
+    () => true,
+    undefined,
+    {
+      preserveMode: true
+    }
+  )
+  await nextTurn()
+  assert.deepEqual(requests[1].input, context)
+  requests[1].resolve({ wordMeaning: 'updated' })
+  await pending
+  await action.lookupSelection('missing', {}, Promise.resolve(undefined), () => true, undefined, {
+    preserveMode: true
+  })
+  assert.equal(action.explanationPayload.mode, 'ocr-ai')
+  assert.equal(action.explanationPayload.word, 'missing')
+  assert.equal(action.explanationPayload.state, 'error')
+  assert.equal(action.explanationPayload.ocrContext, undefined)
+  assert.equal(action.explanationPayload.canReturnToDictionary, true)
+  assert.equal(requests.length, 2)
+  requests[0].resolve({ wordMeaning: 'stale' })
+  await nextTurn()
+  assert.equal(action.explanationPayload.state, 'error')
+})
+
+test('closing a pinned popup restores selection monitoring settings', async () => {
+  const { action, hookRefreshes } = await setup()
+  action.hideExplanation()
+  assert.deepEqual(hookRefreshes, [false])
 })
 
 for (const enabled of [true, false]) {

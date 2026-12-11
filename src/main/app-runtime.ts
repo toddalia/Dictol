@@ -247,7 +247,9 @@ export class AppRuntime {
   }
 
   private initSelectionHook(config: AppConfig): void {
+    const followsSelection = this.windowManager.isSelectionExplanationPinned()
     if (
+      !followsSelection &&
       !config.featureFlags.lookupWordOnSelection &&
       !config.shortcuts.lookupWordOnShortcut &&
       !config.shortcuts.translateSelection
@@ -263,15 +265,19 @@ export class AppRuntime {
       return
     }
 
-    // 仅划词工具栏功能依赖 passiveMode=false，其他功能均可在 passiveMode=true 下工作
+    // 划词工具栏和置顶查词弹窗需要实时选区事件。
     const status = this.selectionHookService.start({
-      passiveMode: !config.featureFlags.lookupWordOnSelection,
+      passiveMode: !config.featureFlags.lookupWordOnSelection && !followsSelection,
       excludedPrograms: config.selection.excludedPrograms
     })
 
     if (!status.running) {
       console.warn('Selection hook is unavailable; continuing without cross-app lookup')
     }
+  }
+
+  refreshSelectionHook(): void {
+    if (!this.disposed) this.initSelectionHook(this.appConfig.load())
   }
 
   restartDoubleCopyLookup(): boolean {

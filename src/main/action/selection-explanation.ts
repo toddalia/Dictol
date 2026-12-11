@@ -91,13 +91,36 @@ export class SelectionExplanationAction {
     anchor: SelectionAnchor,
     context: Promise<OcrSelection | undefined>,
     isSelectionCurrent: () => boolean,
-    group?: DictionaryEntryGroup
+    group?: DictionaryEntryGroup,
+    options: { preserveMode?: boolean } = {}
   ): Promise<void> {
+    const normalizedWord = word.trim()
+    if (!normalizedWord || normalizedWord.length > SELECTION_EXPLANATION_MAX_WORD_LENGTH) return
+    const mode = options.preserveMode
+      ? (this.explanationPayload?.mode ?? 'dictionary')
+      : 'dictionary'
     const version = this.prepareForOcrCapture()
     const selection = await context
     if (!this.isLookupCurrent(version) || !isSelectionCurrent()) return
     this.setAnchor(anchor, { animate: false })
-    await this.showExplanation(word, undefined, undefined, true, selection, group)
+    if (mode === 'dictionary') {
+      await this.showExplanation(normalizedWord, undefined, undefined, true, selection, group)
+    } else if (mode === 'ai') {
+      this.lookupContext = selection
+      this.showAiExplanation(normalizedWord)
+    } else {
+      this.runtime.windowManager.hideOcrHighlight()
+      this.runtime.windowManager.setSelectionExplanationSwitcherVisible(false)
+      this.explanationView.hide()
+      this.updateExplanation({
+        mode,
+        requestId: version,
+        word: normalizedWord,
+        state: selection ? 'loading' : 'error',
+        message: selection ? undefined : '无法获取新选区的上下文，请重新选择文本。'
+      })
+      if (selection) await this.showOcrAiExplanation(selection, version)
+    }
   }
 
   async lookupUnderCursor(mode: OcrLookupMode): Promise<void> {
@@ -205,6 +228,7 @@ export class SelectionExplanationAction {
 
   togglePin(): void {
     const pinned = this.runtime.windowManager.toggleSelectionExplanationPinned()
+    this.runtime.refreshSelectionHook()
     if (pinned) this.cancelExplanationMove()
     if (!this.explanationPayload) return
     this.explanationPayload = { ...this.explanationPayload, pinned }
@@ -296,8 +320,7 @@ export class SelectionExplanationAction {
     }
     const dictionary = this.dictionaryPayload
     if (!dictionary) {
-      if (payload.mode === 'ai') void this.lookupFromExplanation(payload.word)
-      else if (payload.canReturnToDictionary) {
+      if (payload.canReturnToDictionary) {
         void this.showExplanation(payload.word, undefined, undefined, false, this.lookupContext)
       }
       return
@@ -1149,9 +1172,7 @@ export class SelectionExplanationAction {
       canReturnToDictionary:
         payload.mode !== 'dictionary' &&
         (Boolean(this.dictionaryPayload) ||
-          (payload.mode === 'ocr-ai' &&
-            wordLength > 0 &&
-            wordLength <= SELECTION_EXPLANATION_MAX_WORD_LENGTH)),
+          (wordLength > 0 && wordLength <= SELECTION_EXPLANATION_MAX_WORD_LENGTH)),
       aiEnabled:
         payload.mode === 'dictionary' ? this.runtime.appConfig.load().aiLookup.enabled : undefined,
       pinned: this.runtime.windowManager.isSelectionExplanationPinned()
@@ -1261,7 +1282,9 @@ export class SelectionExplanationAction {
     this.resolvePendingExplanationLoading()
     this.explanationDictionaryMatches = []
     this.loadedExplanationDictionaryId = undefined
+    const wasPinned = this.runtime.windowManager.isSelectionExplanationPinned()
     this.runtime.windowManager.resetSelectionExplanationPinned()
+    if (wasPinned) this.runtime.refreshSelectionHook()
     this.runtime.windowManager.setSelectionExplanationSwitcherVisible(false)
     const window = this.currentWindow
     if (window?.isVisible()) {

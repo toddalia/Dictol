@@ -124,6 +124,13 @@ export class SelectionToolbarController extends BaseController {
     }
 
     this.cancelPendingLookup()
+    if (this.explanation.isVisible && this.runtime.windowManager.isSelectionExplanationPinned()) {
+      if (word.length <= SELECTION_EXPLANATION_MAX_WORD_LENGTH) {
+        void this.explainSelection(capture, { preserveMode: true })
+      }
+      return
+    }
+
     this.currentCapture = capture
     this.pendingToolbarCapture = capture
     this.anchor = toDisplayAnchor(capture)
@@ -153,7 +160,10 @@ export class SelectionToolbarController extends BaseController {
     void this.explainSelection(this.currentCapture)
   }
 
-  private async explainSelection(capture: CapturedSelection): Promise<void> {
+  private async explainSelection(
+    capture: CapturedSelection,
+    options: { preserveMode?: boolean } = {}
+  ): Promise<void> {
     this.currentCapture = undefined
     this.hideToolbar()
     this.pendingLookup = capture
@@ -167,7 +177,9 @@ export class SelectionToolbarController extends BaseController {
           const current = this.pendingLookup === capture
           if (current) this.cancelPendingLookup()
           return current
-        }
+        },
+        undefined,
+        options
       )
     } finally {
       if (this.pendingLookup === capture) this.cancelPendingLookup()
