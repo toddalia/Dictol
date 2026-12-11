@@ -106,7 +106,7 @@
                       InstanceMethod("writeToClipboard", &SelectionHook::WriteToClipboard),
                       InstanceMethod("readFromClipboard", &SelectionHook::ReadFromClipboard),
                       InstanceMethod("macIsProcessTrusted", &SelectionHook::MacIsProcessTrusted),
-@@ -803,6 +812,31 @@
+@@ -803,6 +812,34 @@
   * thread, and returns null when nothing non-blank was retrieved. It works before
   * start() as long as accessibility permission is granted.
   */
@@ -130,6 +130,9 @@
 +Napi::Value SelectionHook::SetCopySamplingEnabled(const Napi::CallbackInfo &info)
 +{
 +    const bool enabled = info[0].ToBoolean().Value();
++    // The event thread publishes keyboard tap availability before fulfilling this promise.
++    if (enabled && eventRunLoopFuture.valid())
++        eventRunLoopFuture.wait();
 +    const bool available = !enabled || keyboard_monitoring_active.load();
 +    copy_sampling_enabled.store(enabled && available, std::memory_order_relaxed);
 +    return Napi::Boolean::New(info.Env(), available);
@@ -138,7 +141,7 @@
  Napi::Value SelectionHook::GetCurrentSelection(const Napi::CallbackInfo &info)
  {
      Napi::Env env = info.Env();
-@@ -1026,7 +1060,6 @@
+@@ -1026,7 +1063,6 @@
      // The matching CFRelease() is done by StopMouseKeyboardEventThread() after join().
      eventRunLoop = CFRunLoopGetCurrent();
      CFRetain(eventRunLoop);
@@ -146,7 +149,7 @@
  
      // Create mouse event tap for global mouse monitoring
      CGEventMask mouseMask = CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
-@@ -1060,8 +1093,12 @@
+@@ -1060,8 +1096,12 @@
          CGEventTapEnable(keyboardEventTap, true);
      }
  
@@ -159,7 +162,7 @@
  
      // Cleanup after run loop finishes
      if (mouseEventTap)
-@@ -1427,6 +1464,12 @@
+@@ -1427,6 +1467,12 @@
      keyboardEventObj.Set(Napi::String::New(env, "vkCode"), Napi::Number::New(env, vkCode));
      keyboardEventObj.Set(Napi::String::New(env, "sys"), Napi::Boolean::New(env, isSysKey));
      keyboardEventObj.Set(Napi::String::New(env, "flags"), Napi::Number::New(env, pKeyboardEvent->flags));
@@ -172,7 +175,7 @@
      function.Call({keyboardEventObj});
  
      delete pKeyboardEvent;
-@@ -1621,6 +1664,22 @@
+@@ -1621,6 +1667,22 @@
      KeyboardEventContext *keyboardEventCtx =
          new KeyboardEventContext{.event = type, .keyCode = keyCode, .flags = flags};
  
