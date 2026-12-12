@@ -23,13 +23,14 @@ export function DictionaryExplanation({ payload }: Props): React.JSX.Element {
   const wordKey = payload.word.trim()
   const dictionaries = payload.dictionaries ?? []
   const hasDictionarySwitcher = dictionaries.length > 1
+  const isRefreshing = payload.state === 'refreshing'
   useEffect(() => {
     if (payload.state !== 'loading' || payload.requestId === 0) return
     window.dictolSelectionExplanation.loadingReady(payload.requestId)
   }, [payload.requestId, payload.state])
   const actions = (
     <>
-      <PronunciationButton disabled={payload.state !== 'content'} word={wordKey} />
+      <PronunciationButton disabled={payload.state !== 'content' && !isRefreshing} word={wordKey} />
       {payload.aiEnabled && Boolean(wordKey) && (
         <Button
           aria-label="AI 解释当前词"
@@ -46,8 +47,8 @@ export function DictionaryExplanation({ payload }: Props): React.JSX.Element {
       {payload.aiEnabled && payload.canShowContextLookup && (
         <Button
           aria-label="AI 语境查词"
-          className="no-drag size-7 shrink-0"
-          disabled={showContextLookup.isPending}
+          className="no-drag size-7 shrink-0 disabled:opacity-100"
+          disabled={isRefreshing || showContextLookup.isPending}
           onClick={() => showContextLookup.mutate(payload.requestId)}
           size="icon"
           title={showContextLookup.isError ? '打开语境查词失败，点击重试' : 'AI 语境查词'}
@@ -120,13 +121,13 @@ export function DictionaryExplanation({ payload }: Props): React.JSX.Element {
               </div>
               <ScrollBar className="h-0" orientation="horizontal" />
             </ScrollArea>
-            {payload.state === 'refreshing' && <DictionaryLoadingIndicator />}
+            {isRefreshing && <DictionaryLoadingIndicator />}
           </div>
           <div aria-hidden="true" className="h-px w-full shrink-0 bg-border" />
         </div>
       )}
 
-      {payload.state !== 'content' && payload.state !== 'refreshing' && (
+      {payload.state !== 'content' && !isRefreshing && (
         <main className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
           {payload.state === 'loading' ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">

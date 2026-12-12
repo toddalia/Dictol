@@ -288,6 +288,7 @@ export class SelectionExplanationAction {
       payload.requestId !== requestId ||
       requestId !== this.lookupVersion ||
       !payload.canShowContextLookup ||
+      payload.state === 'refreshing' ||
       !context ||
       !this.runtime.appConfig.load().aiLookup.enabled
     ) {
@@ -1167,7 +1168,6 @@ export class SelectionExplanationAction {
         payload.mode === 'dictionary' &&
         payload.requestId === this.lookupVersion &&
         payload.state !== 'loading' &&
-        payload.state !== 'refreshing' &&
         Boolean(this.lookupContext),
       canReturnToDictionary:
         payload.mode !== 'dictionary' &&

@@ -163,7 +163,18 @@ test('ordinary AI uses the same dictionary return while preserving the current c
 test('context uses the selected dictionary and restores its loaded view without another lookup', async () => {
   const { action, runtime, requests, cancellations, view, history, loads, lookup } = await setup()
   await lookup()
+  const switchLoad = deferred()
+  const loadURL = view.loadURL.bind(view)
+  view.loadURL = async (url) => {
+    await switchLoad.promise
+    await loadURL(url)
+  }
   action.selectExplanationDictionary('2')
+  assert.equal(action.explanationPayload.state, 'refreshing')
+  assert.equal(action.explanationPayload.canShowContextLookup, true)
+  action.showContextLookup(action.explanationPayload.requestId)
+  assert.equal(requests.length, 0)
+  switchLoad.resolve()
   await nextTurn()
   assert.equal(action.explanationPayload.canShowContextLookup, true)
   assert.equal(requests.length, 0)
