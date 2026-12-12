@@ -279,7 +279,10 @@ pub struct CopyState {
 }
 
 #[cfg(windows)]
-#[napi(js_name = "startDoubleCopyMonitor")]
+#[napi(
+    js_name = "startDoubleCopyMonitor",
+    ts_args_type = "listener: (sample: CopyState) => void"
+)]
 pub fn start_double_copy_monitor(env: Env, listener: double_copy::DoubleCopyListener) -> Result<bool> {
     double_copy::start(env, listener)
 }

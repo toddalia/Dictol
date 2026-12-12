@@ -126,8 +126,8 @@ mod imp {
     };
     use windows::Win32::System::DataExchange::{
         CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats,
-        GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
-        SetClipboardData,
+        GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber, OpenClipboard,
+        RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{
         GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -630,17 +630,18 @@ mod imp {
         }
     }
 
-    struct ClipboardGuard {
-        _owner: ClipboardOwnerWindow,
+    struct ClipboardGuard<'a> {
+        _owner: &'a ClipboardOwnerWindow,
     }
-    impl Drop for ClipboardGuard {
+    impl Drop for ClipboardGuard<'_> {
         fn drop(&mut self) {
             let _ = unsafe { CloseClipboard() };
         }
     }
 
-    fn open_clipboard_with_retry() -> Result<ClipboardGuard, &'static str> {
-        let owner = ClipboardOwnerWindow::create()?;
+    fn open_clipboard_with_retry(
+        owner: &ClipboardOwnerWindow,
+    ) -> Result<ClipboardGuard<'_>, &'static str> {
         for _ in 0..10 {
             if unsafe { OpenClipboard(Some(owner.hwnd)) }.is_ok() {
                 return Ok(ClipboardGuard { _owner: owner });
@@ -657,6 +658,54 @@ mod imp {
 
     struct ClipboardBackup {
         entries: Vec<SavedClipboardFormat>,
+    }
+
+    struct ClipboardTransaction {
+        owner: ClipboardOwnerWindow,
+        backup: ClipboardBackup,
+        marker_format: u32,
+        marker: Vec<u8>,
+        translated: String,
+        lease_seq: Option<u32>,
+    }
+
+    impl ClipboardTransaction {
+        fn owns_open_clipboard(&self) -> bool {
+            unsafe { GetClipboardOwner() }.ok() == Some(self.owner.hwnd)
+                && read_format_bytes_while_open(self.marker_format)
+                    .is_some_and(|bytes| bytes.starts_with(&self.marker))
+                && read_unicode_text_while_open().as_deref() == Some(self.translated.as_str())
+        }
+
+        fn establish_lease(&mut self) -> Result<(), &'static str> {
+            let _guard = open_clipboard_with_retry(&self.owner)?;
+            if !self.owns_open_clipboard() {
+                return Err("clipboard-changed");
+            }
+            self.lease_seq = Some(unsafe { GetClipboardSequenceNumber() });
+            Ok(())
+        }
+
+        fn is_unchanged(&self) -> bool {
+            self.lease_seq == Some(unsafe { GetClipboardSequenceNumber() })
+        }
+    }
+
+    impl Drop for ClipboardTransaction {
+        fn drop(&mut self) {
+            if self.lease_seq.is_some() && !self.is_unchanged() {
+                return;
+            }
+            let Ok(_guard) = open_clipboard_with_retry(&self.owner) else {
+                return;
+            };
+            if (self.lease_seq.is_some() && !self.is_unchanged()) || !self.owns_open_clipboard() {
+                return;
+            }
+            if unsafe { EmptyClipboard() }.is_ok() {
+                write_backup_entries_while_open(&self.backup.entries);
+            }
+        }
     }
 
     fn capture_open_clipboard_backup() -> Result<ClipboardBackup, &'static str> {
@@ -793,60 +842,71 @@ mod imp {
         }
     }
 
-    fn backup_and_write_clipboard(translated: &str) -> Result<(ClipboardBackup, u32), &'static str> {
-        let _guard = open_clipboard_with_retry()?;
+    fn write_clipboard_bytes_while_open(format: u32, bytes: &[u8]) -> Result<(), &'static str> {
+        let hmem =
+            unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }.map_err(|_| "write-failed")?;
+        let dest = unsafe { GlobalLock(hmem) };
+        if dest.is_null() {
+            let _ = unsafe { GlobalFree(Some(hmem)) };
+            return Err("write-failed");
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), dest.cast::<u8>(), bytes.len());
+            let _ = GlobalUnlock(hmem);
+            if SetClipboardData(format, Some(HANDLE(hmem.0))).is_err() {
+                let _ = GlobalFree(Some(hmem));
+                return Err("write-failed");
+            }
+        }
+        Ok(())
+    }
+
+    fn backup_and_write_clipboard(translated: &str) -> Result<ClipboardTransaction, &'static str> {
+        let owner = ClipboardOwnerWindow::create()?;
+        let marker_format = unsafe {
+            RegisterClipboardFormatW(windows::core::w!(
+                "Dictol.EditableReplacement.ClipboardLease"
+            ))
+        };
+        if marker_format == 0 {
+            return Err("write-failed");
+        }
+        let mut marker = next_session_id().into_bytes();
+        marker.push(0);
+        let _guard = open_clipboard_with_retry(&owner)?;
         let backup = capture_open_clipboard_backup()?;
 
         unsafe { EmptyClipboard() }.map_err(|_| "write-failed")?;
 
-        let write_unicode = (|| -> Result<(), &'static str> {
-            let mut utf16: Vec<u16> = translated.encode_utf16().collect();
-            utf16.push(0);
-            let byte_len = utf16.len() * 2;
-            let hmem =
-                unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) }.map_err(|_| "write-failed")?;
-            let dest = unsafe { GlobalLock(hmem) };
-            if dest.is_null() {
-                let _ = unsafe { GlobalFree(Some(hmem)) };
-                return Err("write-failed");
-            }
-            unsafe {
-                ptr::copy_nonoverlapping(utf16.as_ptr().cast::<u8>(), dest.cast::<u8>(), byte_len);
-                let _ = GlobalUnlock(hmem);
-                if SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hmem.0))).is_err() {
-                    let _ = GlobalFree(Some(hmem));
-                    return Err("write-failed");
-                }
-            }
-            Ok(())
-        })();
-
-        if let Err(code) = write_unicode {
+        let bytes: Vec<u8> = translated
+            .encode_utf16()
+            .chain(Some(0))
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let write_result = write_clipboard_bytes_while_open(CF_UNICODETEXT_ID, &bytes)
+            .and_then(|_| write_clipboard_bytes_while_open(marker_format, &marker));
+        if let Err(code) = write_result {
+            let _ = unsafe { EmptyClipboard() };
             write_backup_entries_while_open(&backup.entries);
             return Err(code);
         }
 
         write_history_exclusion_markers_while_open();
 
-        let lease_seq = unsafe { GetClipboardSequenceNumber() };
+        // CloseClipboard can synthesize text formats and advance the sequence itself.
+        // Keep the owner alive, then verify our token and text under a new lock before
+        // recording the stable sequence; never adopt another application's copy.
         drop(_guard);
-        Ok((backup, lease_seq))
-    }
-
-    fn restore_clipboard_if_unchanged(backup: &ClipboardBackup, lease_seq: u32) {
-        if unsafe { GetClipboardSequenceNumber() } != lease_seq {
-            return;
-        }
-        let Ok(_guard) = open_clipboard_with_retry() else {
-            return;
+        let mut transaction = ClipboardTransaction {
+            owner,
+            backup,
+            marker_format,
+            marker,
+            translated: translated.to_owned(),
+            lease_seq: None,
         };
-        if unsafe { GetClipboardSequenceNumber() } != lease_seq {
-            return;
-        }
-        if unsafe { EmptyClipboard() }.is_err() {
-            return;
-        }
-        write_backup_entries_while_open(&backup.entries);
+        transaction.establish_lease()?;
+        Ok(transaction)
     }
 
     fn read_format_bytes_while_open(fmt: u32) -> Option<Vec<u8>> {
@@ -949,9 +1009,10 @@ mod imp {
     ) -> Result<String, &'static str> {
         wait_and_release_modifiers();
         let _ = check_foreground_target_safe(automation, fg_hwnd, fg_pid)?;
+        let owner = ClipboardOwnerWindow::create()?;
 
         let (backup, baseline_seq) = {
-            let _guard = open_clipboard_with_retry()?;
+            let _guard = open_clipboard_with_retry(&owner)?;
             let backup = capture_open_clipboard_backup()?;
             let seq = unsafe { GetClipboardSequenceNumber() };
             (backup, seq)
@@ -994,7 +1055,7 @@ mod imp {
         thread::sleep(Duration::from_millis(10));
 
         let (is_empty_line_copy, raw_text) = {
-            let _guard = open_clipboard_with_retry()?;
+            let _guard = open_clipboard_with_retry(&owner)?;
             let empty_line = is_empty_selection_clipboard_while_open();
             let text = if empty_line {
                 None
@@ -1396,28 +1457,26 @@ mod imp {
         // re-check foreground window + clipboard lease, inject Ctrl+V, and restore clipboard after consumption window.
         wait_and_release_modifiers();
 
-        let (backup, lease_seq) = match backup_and_write_clipboard(translated_text) {
-            Ok(pair) => pair,
+        let clipboard = match backup_and_write_clipboard(translated_text) {
+            Ok(transaction) => transaction,
             Err(code) => return reject(code),
         };
 
         if let Err(code) =
             check_foreground_target_safe(&automation, session.foreground_hwnd, session.pid)
         {
-            restore_clipboard_if_unchanged(&backup, lease_seq);
             return reject(code);
         }
-        if unsafe { GetClipboardSequenceNumber() } != lease_seq {
+        if !clipboard.is_unchanged() {
             return reject("clipboard-changed");
         }
 
         if !send_ctrl_combo(b'V' as u16, false) {
-            restore_clipboard_if_unchanged(&backup, lease_seq);
             return reject("write-failed");
         }
 
         thread::sleep(Duration::from_millis(PASTE_CONSUME_DELAY_MS));
-        restore_clipboard_if_unchanged(&backup, lease_seq);
+        drop(clipboard);
 
         EditableSelectionReplaceResult {
             status: "confirmed".to_owned(),
@@ -1431,6 +1490,14 @@ mod imp {
                 *slot = None;
             }
         }
+    }
+
+    #[cfg(test)]
+    mod clipboard_tests {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/native/accessibility/windows/editable-clipboard.rs"
+        ));
     }
 }
 

@@ -27,6 +27,13 @@ export interface AccessibleText {
   height: number
 }
 
+export declare function captureEditableSelection(): Promise<EditableSelectionCaptureResult>
+
+export interface CopyState {
+  source: string
+  sequence: number
+}
+
 export interface EditableSelectionAnchor {
   x: number
   y: number
@@ -51,30 +58,16 @@ export interface EditableSelectionReplaceResult {
   failure?: string
 }
 
-export declare function captureEditableSelection(): Promise<EditableSelectionCaptureResult>
+export declare function getCopyState(): CopyState | null
 
 export declare function readAccessibleSelection(): Promise<AccessibleSelectionLookup>
 
-export declare function readAccessibleText(
-  x: number,
-  y: number,
-  includeContext?: boolean | undefined | null
-): Promise<AccessibleLookup>
+export declare function readAccessibleText(x: number, y: number, includeContext?: boolean | undefined | null): Promise<AccessibleLookup>
 
 export declare function releaseEditableSelection(sessionId: string): Promise<void>
 
-export declare function replaceEditableSelection(
-  sessionId: string,
-  translatedText: string
-): Promise<EditableSelectionReplaceResult>
-
-export interface CopyState {
-  source: string
-  sequence: number
-}
+export declare function replaceEditableSelection(sessionId: string, translatedText: string): Promise<EditableSelectionReplaceResult>
 
 export declare function startDoubleCopyMonitor(listener: (sample: CopyState) => void): boolean
 
 export declare function stopDoubleCopyMonitor(): void
-
-export declare function getCopyState(): CopyState | null
