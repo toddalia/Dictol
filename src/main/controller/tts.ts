@@ -128,6 +128,7 @@ function isTtsConfig(value: unknown): value is TtsConfig {
     typeof item === 'string' && item.length <= max
   return (
     (config.engine === 'system' || isOnlineEngine(config.engine)) &&
+    typeof config.autoPronounceOnLookup === 'boolean' &&
     (config.systemVoiceUri === null || validString(config.systemVoiceUri, 500)) &&
     !!config.openai &&
     validString(config.openai.baseUrl, 500) &&

@@ -5,6 +5,7 @@ import { SettingsList, SettingsRow, SettingsSection } from '@/components/setting
 import { TtsPlaybackButton } from '@/components/TtsPlaybackButton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import {
   Command,
   CommandEmpty,
@@ -47,6 +48,7 @@ export function TtsSettingsPage(): React.JSX.Element {
   const saveSettings = useSaveTtsSettings()
   const saveVoice = useSaveTtsVoice()
   const config = configQuery.data
+  const isSaving = saveConfig.isPending || saveSettings.isPending || saveVoice.isPending
   const voices = voiceQuery.data ?? []
   const [voicePickerOpen, setVoicePickerOpen] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -116,11 +118,24 @@ export function TtsSettingsPage(): React.JSX.Element {
   return (
     <SettingsSection title="朗读" description="配置词条选中文本和划词结果的朗读服务">
       <SettingsList className="mb-3">
+        <SettingsRow
+          label="查词后自动发音"
+          description="查到词条或 AI 查词结果后，用当前语音服务朗读查询词"
+        >
+          <Switch
+            aria-label="查词后自动发音"
+            checked={config?.autoPronounceOnLookup ?? false}
+            disabled={!config || isSaving}
+            onCheckedChange={(autoPronounceOnLookup) => {
+              if (config) saveConfig.mutate({ ...config, autoPronounceOnLookup })
+            }}
+          />
+        </SettingsRow>
         <SettingsRow label="语音服务">
           <select
             aria-label="语音服务"
             className="h-9 w-56 max-w-[60vw] rounded-md border border-input bg-background px-3 text-sm"
-            disabled={!config || saveConfig.isPending}
+            disabled={!config || isSaving}
             onChange={(event) => {
               if (!config) return
               saveConfig.mutate({ ...config, engine: event.target.value as TtsEngineId })
@@ -145,7 +160,7 @@ export function TtsSettingsPage(): React.JSX.Element {
                   aria-expanded={voicePickerOpen}
                   aria-label="系统音色"
                   className="w-56 max-w-[60vw] min-w-20 justify-between border border-input bg-background font-normal shadow-xs hover:bg-background"
-                  disabled={saveVoice.isPending}
+                  disabled={isSaving}
                   role="combobox"
                   variant="outline"
                 >
@@ -160,6 +175,7 @@ export function TtsSettingsPage(): React.JSX.Element {
                     <CommandEmpty>没有找到匹配的音色。</CommandEmpty>
                     <CommandGroup>
                       <CommandItem
+                        disabled={isSaving}
                         value="自动选择 系统默认"
                         onSelect={() =>
                           saveVoice.mutate(null, { onSuccess: () => setVoicePickerOpen(false) })
@@ -174,6 +190,7 @@ export function TtsSettingsPage(): React.JSX.Element {
                       </CommandItem>
                       {voices.map((voice) => (
                         <CommandItem
+                          disabled={isSaving}
                           key={voice.uri}
                           value={`${voice.name} ${voice.lang} ${voice.uri}`}
                           onSelect={() =>
@@ -210,7 +227,7 @@ export function TtsSettingsPage(): React.JSX.Element {
             description={configured ? '已配置语音服务' : '配置未完成'}
           >
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={openDialog}>
+              <Button size="sm" variant="outline" disabled={isSaving} onClick={openDialog}>
                 配置
               </Button>
               <TtsPlaybackButton key={provider} disabled={!configured} />
@@ -218,7 +235,7 @@ export function TtsSettingsPage(): React.JSX.Element {
           </SettingsRow>
         </SettingsList>
       )}
-      
+
       {config?.engine === 'system' && voiceQuery.isSuccess && voices.length === 0 && (
         <p className="mt-3 text-xs text-muted-foreground">未检测到可用的本机语音。</p>
       )}
@@ -348,7 +365,7 @@ export function TtsSettingsPage(): React.JSX.Element {
             <Button size="sm" variant="outline" onClick={() => setDialogOpen(false)}>
               取消
             </Button>
-            <Button size="sm" disabled={saveSettings.isPending} onClick={saveDialog}>
+            <Button size="sm" disabled={isSaving} onClick={saveDialog}>
               {saveSettings.isPending ? '保存中…' : '保存配置'}
             </Button>
           </DialogFooter>

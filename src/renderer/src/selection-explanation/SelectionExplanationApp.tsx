@@ -43,6 +43,13 @@ export function SelectionExplanationApp(): React.JSX.Element {
 
   const [payload, setPayload] = useState(initialPayload)
   useEffect(() => window.dictolSelectionExplanation.onUpdate(setPayload), [])
+  const { autoPronounce, requestId, word } = payload
+  useEffect(() => {
+    if (!autoPronounce) return
+    return window.dictolSelectionExplanation.tts.speak(word, (state, message) => {
+      if (state === 'error') console.warn('Failed to pronounce lookup word', message)
+    })
+  }, [autoPronounce, requestId, word])
 
   return (
     <div

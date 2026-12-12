@@ -104,10 +104,12 @@ export class SelectionExplanationAction {
     if (!this.isLookupCurrent(version) || !isSelectionCurrent()) return
     this.setAnchor(anchor, { animate: false })
     if (mode === 'dictionary') {
-      await this.showExplanation(normalizedWord, undefined, undefined, true, selection, group)
+      await this.showExplanation(normalizedWord, undefined, undefined, true, selection, {
+        resolvedGroup: group
+      })
     } else if (mode === 'ai') {
       this.lookupContext = selection
-      this.showAiExplanation(normalizedWord)
+      this.showAiExplanation(normalizedWord, true)
     } else {
       this.runtime.windowManager.hideOcrHighlight()
       this.runtime.windowManager.setSelectionExplanationSwitcherVisible(false)
@@ -242,6 +244,7 @@ export class SelectionExplanationAction {
     if (this.explanationPayload) {
       this.explanationPayload = {
         ...this.explanationPayload,
+        autoPronounce: false,
         canShowContextLookup: false,
         canReturnToDictionary: false
       }
@@ -321,7 +324,9 @@ export class SelectionExplanationAction {
     const dictionary = this.dictionaryPayload
     if (!dictionary) {
       if (payload.canReturnToDictionary) {
-        void this.showExplanation(payload.word, undefined, undefined, false, this.lookupContext)
+        void this.showExplanation(payload.word, undefined, undefined, false, this.lookupContext, {
+          pronounceLookup: !payload.autoPronounce
+        })
       }
       return
     }
@@ -744,7 +749,10 @@ export class SelectionExplanationAction {
     anchor?: string,
     positionWindow = true,
     context?: OcrSelection,
-    resolvedGroup?: DictionaryEntryGroup
+    {
+      resolvedGroup,
+      pronounceLookup = true
+    }: { resolvedGroup?: DictionaryEntryGroup; pronounceLookup?: boolean } = {}
   ): Promise<void> {
     const normalizedWord = word.trim()
     if (!normalizedWord || normalizedWord.length > SELECTION_EXPLANATION_MAX_WORD_LENGTH) return
@@ -834,7 +842,8 @@ export class SelectionExplanationAction {
         version,
         dictionaries,
         true,
-        anchor
+        anchor,
+        pronounceLookup
       )
     } catch (error) {
       if (version !== this.lookupVersion || isNavigationAborted(error)) return
@@ -855,7 +864,7 @@ export class SelectionExplanationAction {
     }
   }
 
-  private showAiExplanation(word: string): void {
+  private showAiExplanation(word: string, pronounce = false): void {
     const normalizedWord = word.trim()
     if (!normalizedWord) return
 
@@ -907,14 +916,17 @@ export class SelectionExplanationAction {
             complete: false
           })
         } else if (event.type === 'done') {
-          this.updateExplanation({
-            mode: 'ai',
-            requestId: version,
-            word: normalizedWord,
-            state: 'content',
-            content,
-            complete: true
-          })
+          this.updateExplanation(
+            {
+              mode: 'ai',
+              requestId: version,
+              word: normalizedWord,
+              state: 'content',
+              content,
+              complete: true
+            },
+            pronounce && Boolean(content.trim())
+          )
         } else {
           this.updateExplanation({
             mode: 'ai',
@@ -1015,12 +1027,15 @@ export class SelectionExplanationAction {
     try {
       const explanation = await this.runtime.aiLookupService.explainOcrContext(requestId, selection)
       if (version !== this.lookupVersion) return
-      this.updateExplanation({
-        ...basePayload,
-        state: 'content',
-        ocrExplanation: explanation,
-        complete: true
-      })
+      this.updateExplanation(
+        {
+          ...basePayload,
+          state: 'content',
+          ocrExplanation: explanation,
+          complete: true
+        },
+        true
+      )
     } catch (error) {
       if (version !== this.lookupVersion) return
       this.updateExplanation({
@@ -1103,7 +1118,8 @@ export class SelectionExplanationAction {
     version: number,
     dictionaries: SelectionExplanationDictionary[],
     recordQuery: boolean,
-    anchor?: string
+    anchor?: string,
+    pronounceLookup = recordQuery
   ): Promise<void> {
     const view = this.explanationView
     const url = createDictionaryEntryUrl(dictionaryId, word, { anchor })
@@ -1111,15 +1127,18 @@ export class SelectionExplanationAction {
     const showLoadedEntry = (): void => {
       if (shown || version !== this.lookupVersion || view.webContents.getURL() !== url) return
       shown = true
-      this.updateExplanation({
-        mode: 'dictionary',
-        requestId: version,
-        word,
-        dictionaryName,
-        dictionaries,
-        activeDictionaryId: dictionaryId,
-        state: 'content'
-      })
+      this.updateExplanation(
+        {
+          mode: 'dictionary',
+          requestId: version,
+          word,
+          dictionaryName,
+          dictionaries,
+          activeDictionaryId: dictionaryId,
+          state: 'content'
+        },
+        pronounceLookup
+      )
       view.show()
       this.loadedExplanationDictionaryId = dictionaryId
       if (recordQuery) this.recordSuccessfulQuery(word)
@@ -1157,10 +1176,11 @@ export class SelectionExplanationAction {
     }))
   }
 
-  private updateExplanation(payload: SelectionExplanationPayload): void {
+  private updateExplanation(payload: SelectionExplanationPayload, pronounce = false): void {
     const wordLength = payload.word.trim().length
     this.explanationPayload = {
       ...payload,
+      autoPronounce: pronounce && this.runtime.appConfig.load().tts.autoPronounceOnLookup,
       ocrSentence: this.lookupContext?.sentence ?? payload.ocrSentence,
       ocrContext: this.lookupContext?.context ?? payload.ocrContext,
       canShowContextLookup:

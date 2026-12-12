@@ -6,6 +6,7 @@ export type OnlineTtsEngineId = Exclude<TtsEngineId, 'system'>
 
 export type TtsConfig = {
   engine: TtsEngineId
+  autoPronounceOnLookup: boolean
   systemVoiceUri: string | null
   openai: { baseUrl: string; model: string; voice: string }
   elevenlabs: { model: string; voiceId: string }
@@ -31,6 +32,6 @@ export type TtsState = 'waiting' | 'playing' | 'completed' | 'aborted' | 'error'
 export type TtsStateListener = (state: TtsState, message?: string) => void
 
 export type TtsPlayback = {
-  speak: (text: string, onStateChange: TtsStateListener) => void
+  speak: (text: string, onStateChange: TtsStateListener) => (() => void) | undefined
   stop: () => void
 }
