@@ -4,6 +4,8 @@
 
 Windows 原生编译前应退出正在使用这些原生模块的 Dictol 或开发进程，否则替换 `.node` 文件时可能出现 `EPERM` 或 `EBUSY`。
 
+Hunspell 模块由 Node-API 封装，需要 Python 3 和 `tar`。编译使用仓库内固定的 Hunspell 源码归档，开发时可以用 `npm run hunspell:build` 单独生成当前平台的模块。
+
 ## 完整构建并打包
 
 ```bash
@@ -16,7 +18,7 @@ npm run build:mac-arm64  # macOS arm64
 
 ## 分步构建
 
-原生依赖包含 mdict、accessibility、OCR、adblock；macOS 另包含面板模块和系统翻译 Swift helper。这一阶段无需发布签名证书：
+原生依赖包含 mdict、Hunspell、accessibility、OCR 和 adblock。macOS 另包含面板模块和系统翻译 Swift helper。这一阶段无需发布签名证书。
 
 ```bash
 npm run build:native:win:x64

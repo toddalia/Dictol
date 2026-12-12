@@ -31,6 +31,8 @@ files:
   - '!node_modules/@dictol/mdict-native/{src,target,test,node_modules,docs}/**'
   - '!node_modules/@dictol/mdict-native/{Cargo.lock,Cargo.toml,README.md,build.rs,build.mjs,index.d.ts,package-lock.json}'
   - '!node_modules/@dictol/mdict-native/*.node'
+  - '!node_modules/@dictol/hunspell-native/{src,target,vendor}/**'
+  - '!node_modules/@dictol/hunspell-native/{build.mjs,index.d.ts}'
   - '!node_modules/@dictol/macos-native/{src,target,node_modules}/**'
   - '!node_modules/@dictol/macos-native/{build.mjs,README.md,index.d.ts}'
   - '!node_modules/@dictol/accessibility-native/{macos,windows,target,test,node_modules}/**'
@@ -53,6 +55,7 @@ files:
   - '!node_modules/adblock-rs/js/test/**'
 asarUnpack:
   - resources/**
+  - node_modules/@dictol/hunspell-native/prebuilds/**/*.node
   - node_modules/@dictol/mdict-native/prebuilds/**/*.node
   - node_modules/@dictol/macos-native/prebuilds/**/*.node
   - node_modules/@dictol/accessibility-native/prebuilds/**/*.node
@@ -68,6 +71,8 @@ extraResources:
     to: ecdict
   - from: native/sqlite-simple/prebuilds
     to: sqlite-simple
+  - from: native/hunspell/licenses
+    to: licenses/hunspell
 win:
   executableName: dictol
   icon: build/icon.ico
@@ -102,6 +107,8 @@ win:
     - '!node_modules/@dictol/mdict-native/{src,target,test,node_modules,docs}/**'
     - '!node_modules/@dictol/mdict-native/{Cargo.lock,Cargo.toml,README.md,build.rs,build.mjs,index.d.ts,package-lock.json}'
     - '!node_modules/@dictol/mdict-native/*.node'
+    - '!node_modules/@dictol/hunspell-native/{src,target,vendor}/**'
+    - '!node_modules/@dictol/hunspell-native/{build.mjs,index.d.ts}'
     - '!node_modules/@dictol/macos-native/{src,target,node_modules}/**'
     - '!node_modules/@dictol/macos-native/{build.mjs,README.md,index.d.ts}'
     - '!node_modules/@dictol/accessibility-native/{macos,windows,target,test,node_modules}/**'
@@ -122,6 +129,7 @@ win:
     - '!node_modules/adblock-rs/js/example.mjs'
     - '!node_modules/adblock-rs/js/src/**'
     - '!node_modules/adblock-rs/js/test/**'
+    - '!node_modules/@dictol/hunspell-native/prebuilds/darwin-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/darwin-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/linux-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/win32-arm64/**'
@@ -198,6 +206,8 @@ mac:
     - '!node_modules/@dictol/mdict-native/{src,target,test,node_modules,docs}/**'
     - '!node_modules/@dictol/mdict-native/{Cargo.lock,Cargo.toml,README.md,build.rs,build.mjs,index.d.ts,package-lock.json}'
     - '!node_modules/@dictol/mdict-native/*.node'
+    - '!node_modules/@dictol/hunspell-native/{src,target,vendor}/**'
+    - '!node_modules/@dictol/hunspell-native/{build.mjs,index.d.ts}'
     - '!node_modules/@dictol/macos-native/{src,target,node_modules}/**'
     - '!node_modules/@dictol/macos-native/{build.mjs,README.md,index.d.ts}'
     - '!node_modules/@dictol/accessibility-native/{macos,windows,target,test,node_modules}/**'
@@ -225,10 +235,12 @@ mac:
     - '!node_modules/exceljs/dist/**'
     # Include both macOS native variants while staging; the afterPack hook
     # removes the opposite architecture and validates the packaged modules.
+    - '!node_modules/@dictol/hunspell-native/prebuilds/win32-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/win32-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/linux-*/**'
     - '!node_modules/@dictol/accessibility-native/prebuilds/win32-*/**'
     - '!node_modules/@dictol/ocr-native/prebuilds/win32-*/**'
+    - node_modules/@dictol/hunspell-native/prebuilds/darwin-*/**
     - node_modules/@dictol/mdict-native/prebuilds/darwin-*/**
     - node_modules/@dictol/accessibility-native/prebuilds/darwin-*/**
     - node_modules/@dictol/ocr-native/prebuilds/darwin-*/**

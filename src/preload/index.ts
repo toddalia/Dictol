@@ -20,6 +20,7 @@ import type {
   DictionaryImportRequest
 } from '../shared/dictionary-import'
 import type { DictionaryInfo } from '../shared/dictionary-info'
+import type { HunspellSourceSetting } from '../shared/hunspell'
 import type { MainWindowSearchRequest } from '../shared/search-request'
 import type { ToastPayload } from '../shared/notification'
 import type { DictionaryLayout } from '../shared/dictionary-layout'
@@ -112,6 +113,7 @@ type DictionaryMatch = {
   dictionaryId: string
   dictionaryName: string
   dictionaryIconUrl: string | null
+  headwords?: string[]
 }
 
 type DictionaryEntryGroup = {
@@ -324,6 +326,13 @@ const api = Object.freeze({
     remove: (id: string): Promise<void> => ipcRenderer.invoke('online-dictionaries:remove', id),
     reorder: (ids: string[]): Promise<void> =>
       ipcRenderer.invoke('online-dictionaries:reorder', ids)
+  }),
+  hunspell: Object.freeze({
+    list: (): Promise<HunspellSourceSetting[]> => ipcRenderer.invoke('hunspell:list'),
+    import: (): Promise<HunspellSourceSetting | null> => ipcRenderer.invoke('hunspell:import'),
+    setEnabled: (path: string, enabled: boolean): Promise<void> =>
+      ipcRenderer.invoke('hunspell:set-enabled', path, enabled),
+    remove: (path: string): Promise<void> => ipcRenderer.invoke('hunspell:remove', path)
   }),
   entries: Object.freeze({
     search: (
@@ -732,8 +741,12 @@ const api = Object.freeze({
     }
   }),
   dictionaryView: Object.freeze({
-    show: (target: { dictionaryId: string; term: string; anchor?: string }): Promise<void> =>
-      ipcRenderer.invoke('dictionary-view:show', target),
+    show: (target: {
+      dictionaryId: string
+      term: string
+      anchor?: string
+      headwords?: string[]
+    }): Promise<void> => ipcRenderer.invoke('dictionary-view:show', target),
     showAggregate: (target: DictionaryAggregateRequest): Promise<void> =>
       ipcRenderer.invoke('dictionary-view:show-aggregate', target),
     scrollToDictionary: (dictionaryId: string): void =>

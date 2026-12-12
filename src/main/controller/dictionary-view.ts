@@ -5,6 +5,7 @@ import {
   shell,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
+  type Point,
   type Rectangle
 } from 'electron'
 
@@ -26,6 +27,10 @@ import {
   downloadContextImage,
   readDictionaryContextImage
 } from '../lib/dictionary-context-image'
+import {
+  matchDictionaryNoteHeadword,
+  readDictionaryNoteLocation
+} from '../lib/dictionary-note-source'
 import type {
   DictionaryAggregateRequest,
   DictionaryLookupRequest
@@ -33,6 +38,13 @@ import type {
 import type { DictionaryNoteCreationResultEvent } from '../../shared/dictionary-note'
 import { BaseController } from './base-controller'
 import { dismissSearchPopover } from './search-popover'
+
+type DictionaryNotePage = {
+  url: string
+  term: string
+  dictionaryId?: number
+  headwords?: string[]
+}
 
 export class DictionaryViewController extends BaseController {
   private static readonly maxAiExplanationTextLength = 10_000
@@ -69,7 +81,7 @@ export class DictionaryViewController extends BaseController {
 
   show = async (
     event: IpcMainInvokeEvent,
-    target: { dictionaryId: string; term: string; anchor?: string }
+    target: { dictionaryId: string; term: string; anchor?: string; headwords?: string[] }
   ): Promise<void> => {
     if (!this.acceptsHostSender(event.sender.id)) return
     if (
@@ -81,7 +93,10 @@ export class DictionaryViewController extends BaseController {
       return
     this.navigationVersion += 1
     await this.showEntry(
-      createDictionaryEntryUrl(target.dictionaryId, target.term, { anchor: target.anchor })
+      createDictionaryEntryUrl(target.dictionaryId, target.term, {
+        anchor: target.anchor,
+        headwords: target.headwords
+      })
     )
   }
 
@@ -191,11 +206,7 @@ export class DictionaryViewController extends BaseController {
   }
 
   copyText = async (event: IpcMainInvokeEvent, text: string): Promise<void> => {
-    if (
-      !this.acceptsViewSender(event.sender.id) ||
-      typeof text !== 'string' ||
-      !text
-    ) {
+    if (!this.acceptsViewSender(event.sender.id) || typeof text !== 'string' || !text) {
       return
     }
     await clipboard.writeText(text)
@@ -203,17 +214,26 @@ export class DictionaryViewController extends BaseController {
 
   // 从 context menu创建文本摘抄
   createNote = (event: IpcMainEvent, text: string, sourceDictionaryId?: unknown): void => {
-    if (!this.acceptsViewSender(event.sender.id)) return
-    void this.createTextNote(text, this.parseSourceDictionaryId(sourceDictionaryId))
+    const view = this.availableActiveView
+    if (!view?.acceptsSender(event.sender.id)) return
+    void this.createTextNote(view, text, this.parseSourceDictionaryId(sourceDictionaryId))
   }
 
-  private async createTextNote(text: string, sourceDictionaryId?: number): Promise<void> {
+  private async createTextNote(
+    view: WebContentsViewManager,
+    text: string,
+    sourceDictionaryId?: number
+  ): Promise<void> {
     const normalizedText = typeof text === 'string' ? text.trim() : ''
     if (!normalizedText || normalizedText.length > 100_000) return
 
-    const context = this.getCurrentNoteContext(sourceDictionaryId)
-    if (!context) return
+    const page = this.getCurrentNotePage(view)
+    if (!page) return
+    let sourceTerm = page.term
     try {
+      const context = await this.resolveNoteSource(view, page, sourceDictionaryId)
+      if (!context) return
+      sourceTerm = context.term
       await this.db.createDictionaryNote({
         relatedTerms: [context.term],
         sourceDictionaryId:
@@ -224,7 +244,7 @@ export class DictionaryViewController extends BaseController {
       this.notifyNoteCreated(context.term)
     } catch (error) {
       console.error('Failed to create a dictionary text note', error)
-      this.notifyNoteCreationFailed(error, [context.term])
+      this.notifyNoteCreationFailed(error, [sourceTerm])
     }
   }
 
@@ -338,59 +358,53 @@ export class DictionaryViewController extends BaseController {
     return load
   }
 
-  // 从当前 view加载的 url -> { term, sourceDictionaryId }
-  private getCurrentNoteContext(
-    selectedDictionaryId?: number
-  ): { term: string; sourceDictionaryId?: number } | null {
-    const currentUrl = this.desiredUrl ?? this.loadedUrl
-    if (!currentUrl) return null
-    // 单词典模式下 term, dictionary id 在 url上
-    const entry = parseDictionaryEntryUrl(currentUrl)
-    if (entry) return { term: entry.term, sourceDictionaryId: entry.dictionaryId }
+  private getCurrentNotePage(view: WebContentsViewManager): DictionaryNotePage | null {
+    if (view.isDestroyed || !view.isVisible) return null
+    const url = view.getURL()
+    const page = parseDictionaryEntryUrl(url) ?? parseDictionaryAggregateUrl(url)
+    return page ? { url, ...page } : null
+  }
 
-    // 聚合模式下，仅有term
-    const aggregate = parseDictionaryAggregateUrl(currentUrl)
-    if (!aggregate) return null
+  private async resolveNoteSource(
+    view: WebContentsViewManager,
+    page: DictionaryNotePage,
+    suppliedDictionaryId?: number,
+    point?: Point
+  ): Promise<{ term: string; sourceDictionaryId?: number } | null> {
+    const { dictionaryId, headwords, term, url } = page
+    if (dictionaryId !== undefined && !headwords) return { term, sourceDictionaryId: dictionaryId }
+
+    const position = await readDictionaryNoteLocation(view.webContents, point)
+    const sourceDictionaryId =
+      dictionaryId ??
+      (point
+        ? (suppliedDictionaryId ?? position.dictionaryId)
+        : (position.dictionaryId ?? suppliedDictionaryId))
+    let allowedHeadwords = headwords
+    if (
+      dictionaryId === undefined &&
+      position.headword &&
+      sourceDictionaryId !== undefined &&
+      sourceDictionaryId === position.dictionaryId
+    ) {
+      const group = await this.db.lookupDictionaryEntryGroup(
+        term,
+        this.runtime.dictionarySearchScope.get()
+      )
+      allowedHeadwords = group?.dictionaries.find(
+        (match) => match.dictionaryId === String(sourceDictionaryId)
+      )?.headwords
+    }
+    if (view.isDestroyed || !view.isVisible || view.getURL() !== url) return null
     return {
-      term: aggregate.term,
-      sourceDictionaryId: selectedDictionaryId
+      term: matchDictionaryNoteHeadword(position.headword, allowedHeadwords) ?? term,
+      sourceDictionaryId
     }
   }
 
   private parseSourceDictionaryId(value: unknown): number | undefined {
     const dictionaryId = typeof value === 'number' ? value : Number(value)
     return Number.isSafeInteger(dictionaryId) && dictionaryId > 0 ? dictionaryId : undefined
-  }
-
-  // 右键菜单 - 图片
-  private async getDictionaryIdAtPoint(
-    view: WebContentsViewManager,
-    x: number,
-    y: number
-  ): Promise<number | undefined> {
-    const currentUrl = this.desiredUrl ?? this.loadedUrl
-    if (!currentUrl || !parseDictionaryAggregateUrl(currentUrl)) return undefined
-    const value: unknown = await view.webContents.executeJavaScript(`(() => {
-      const element = document.elementFromPoint(${x}, ${y})
-      const value = element?.closest('.dictol-dictionary-section')?.getAttribute('data-dictionary-id')
-      const dictionaryId = Number(value)
-      return Number.isSafeInteger(dictionaryId) && dictionaryId > 0 ? dictionaryId : null
-    })()`)
-    return this.parseSourceDictionaryId(value)
-  }
-
-  // 右键菜单 - 文本
-  private async getSelectedDictionaryId(view: WebContentsViewManager): Promise<number | undefined> {
-    const currentUrl = this.desiredUrl ?? this.loadedUrl
-    if (!currentUrl || !parseDictionaryAggregateUrl(currentUrl)) return undefined
-    const value: unknown = await view.webContents.executeJavaScript(`(() => {
-      const anchorNode = window.getSelection()?.anchorNode
-      const anchorElement = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement
-      const value = anchorElement?.closest('.dictol-dictionary-section')?.getAttribute('data-dictionary-id')
-      const dictionaryId = Number(value)
-      return Number.isSafeInteger(dictionaryId) && dictionaryId > 0 ? dictionaryId : null
-    })()`)
-    return this.parseSourceDictionaryId(value)
   }
 
   private hideView(): void {
@@ -494,15 +508,15 @@ export class DictionaryViewController extends BaseController {
         {
           label: '复制图片',
           click: () =>
-            void copyContextImageToClipboard(view.webContents, params).catch(
-              (error: unknown) => console.error('Failed to copy dictionary image', error)
+            void copyContextImageToClipboard(view.webContents, params).catch((error: unknown) =>
+              console.error('Failed to copy dictionary image', error)
             )
         },
         {
           label: '下载图片',
           click: () =>
-            void downloadContextImage(window, view.webContents, params).catch(
-              (error: unknown) => console.error('Failed to download dictionary image', error)
+            void downloadContextImage(window, view.webContents, params).catch((error: unknown) =>
+              console.error('Failed to download dictionary image', error)
             )
         },
         {
@@ -537,7 +551,7 @@ export class DictionaryViewController extends BaseController {
       },
       {
         label: '摘抄',
-        click: () => void this.createNoteFromSelection(view, text)
+        click: () => void this.createTextNote(view, text)
       }
     ]
 
@@ -560,12 +574,12 @@ export class DictionaryViewController extends BaseController {
     view: WebContentsViewManager,
     params: Electron.ContextMenuParams
   ): Promise<void> {
-    let term: string | null = null
+    const page = this.getCurrentNotePage(view)
+    if (!page) return
+    let term = page.term
     try {
-      const selectedDictionaryId =
-        parseDictionaryEntryResourceUrl(params.srcURL)?.dictionaryId ??
-        (await this.getDictionaryIdAtPoint(view, params.x, params.y))
-      const context = this.getCurrentNoteContext(selectedDictionaryId)
+      const resourceDictionaryId = parseDictionaryEntryResourceUrl(params.srcURL)?.dictionaryId
+      const context = await this.resolveNoteSource(view, page, resourceDictionaryId, params)
       if (!context) return
       term = context.term
 
@@ -583,21 +597,7 @@ export class DictionaryViewController extends BaseController {
       this.notifyNoteCreated(term)
     } catch (error) {
       console.error('Failed to create a dictionary image note', error)
-      if (term) {
-        this.notifyNoteCreationFailed(error, [term])
-      }
-    }
-  }
-
-  private async createNoteFromSelection(view: WebContentsViewManager, text: string): Promise<void> {
-    const context = this.getCurrentNoteContext()
-    if (!context) return
-    try {
-      const selectedDictionaryId = await this.getSelectedDictionaryId(view)
-      await this.createTextNote(text, selectedDictionaryId)
-    } catch (error) {
-      console.error('Failed to resolve the source dictionary for a text note', error)
-      this.notifyNoteCreationFailed(error, [context.term])
+      this.notifyNoteCreationFailed(error, [term])
     }
   }
 
