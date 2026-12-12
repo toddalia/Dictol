@@ -102,6 +102,7 @@ const DEFAULT_CONFIG: AppConfig = {
   },
   tts: {
     engine: 'system',
+    autoPronounceOnLookup: false,
     systemVoiceUri: null,
     openai: { baseUrl: '', model: '', voice: '' },
     elevenlabs: { model: 'eleven_multilingual_v2', voiceId: 'EXAVITQu4vr4xnSDxMaL' },
@@ -226,6 +227,7 @@ function parseConfig(value: unknown): AppConfig {
     }
     tts?: {
       engine?: unknown
+      autoPronounceOnLookup?: unknown
       systemVoiceUri?: unknown
       openai?: { baseUrl?: unknown; model?: unknown; voice?: unknown }
       elevenlabs?: { model?: unknown; voiceId?: unknown }
@@ -338,6 +340,7 @@ function parseConfig(value: unknown): AppConfig {
         typeof candidate.aiLookup?.extraParams === 'string' ? candidate.aiLookup.extraParams : ''
     },
     tts: {
+      autoPronounceOnLookup: candidate.tts?.autoPronounceOnLookup === true,
       engine:
         typeof candidate.tts?.engine === 'string' &&
         ['openai-compatible', 'elevenlabs', 'azure-speech', 'fish-audio'].includes(

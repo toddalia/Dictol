@@ -59,7 +59,11 @@ async function setup() {
     cancellations = [],
     history = [],
     loads = []
-  const config = { aiLookup: { enabled: true }, ocr: { recognitionMode: 'fast' } }
+  const config = {
+    aiLookup: { enabled: true },
+    ocr: { recognitionMode: 'fast' },
+    tts: { autoPronounceOnLookup: false }
+  }
   const window = { webContents: { id: 1 }, isDestroyed: () => false, isVisible: () => true }
   const view = {
     visible: false,

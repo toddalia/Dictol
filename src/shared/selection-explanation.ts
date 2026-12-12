@@ -14,6 +14,7 @@ export type SelectionExplanationPayload = {
   mode: 'dictionary' | 'ai' | 'ocr-ai'
   requestId: number
   word: string
+  autoPronounce?: boolean
   aiEnabled?: boolean
   canShowContextLookup?: boolean
   canReturnToDictionary?: boolean

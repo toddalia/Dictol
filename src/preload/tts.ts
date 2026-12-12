@@ -176,6 +176,7 @@ export function createTtsPlayback(): TtsPlayback {
         .catch((error: unknown) => {
           notify('error', error instanceof Error ? error.message : '朗读失败。')
         })
+      return cancel
     },
     stop() {
       active?.cancel()
