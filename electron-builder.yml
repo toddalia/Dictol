@@ -72,6 +72,11 @@ win:
   executableName: dictol
   icon: build/icon.ico
   artifactName: ${name}-${version}-${arch}-setup.${ext}
+  electronLanguages:
+    - en-US
+    - en-GB
+    - zh-CN
+    - zh-TW
   files:
     # Shared main-process code imports the lazy JS loader on Windows.
     - '!node_modules/@dictol/macos-native/prebuilds/**'
@@ -125,6 +130,7 @@ win:
     - '!node_modules/@dictol/mdict-native/prebuilds/darwin-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/linux-*/**'
     - '!node_modules/@dictol/mdict-native/prebuilds/win32-arm64/**'
+    - '!node_modules/@dictol/mdict-native/prebuilds/**/*.node.*.tmp'
     - '!node_modules/@dictol/accessibility-native/prebuilds/darwin-*/**'
     - '!node_modules/@dictol/ocr-native/prebuilds/darwin-*/**'
     - '!node_modules/@dictol/accessibility-native/prebuilds/win32-arm64/**'
@@ -137,6 +143,7 @@ win:
     - '!node_modules/selection-hook/prebuilds/darwin*/**'
     - '!node_modules/selection-hook/prebuilds/linux*/**'
     - '!node_modules/selection-hook/prebuilds/win32-arm64/**'
+    - '!node_modules/exceljs/dist/**'
     - '!node_modules/@img/sharp-darwin-*/**'
     - '!node_modules/@img/sharp-libvips-darwin-*/**'
     - '!node_modules/@img/sharp-linux*/**'
