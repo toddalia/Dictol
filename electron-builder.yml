@@ -25,6 +25,9 @@ files:
   - '!native/**'
   - '!scripts/**'
   - '!node_modules/**/*.map'
+  - '!node_modules/**/*.{ts,tsx,mts,cts}'
+  # ELD's used model is already bundled into the main process.
+  - '!node_modules/eld/**'
   - '!node_modules/@dictol/mdict-native/{src,target,test,node_modules,docs}/**'
   - '!node_modules/@dictol/mdict-native/{Cargo.lock,Cargo.toml,README.md,build.rs,build.mjs,index.d.ts,package-lock.json}'
   - '!node_modules/@dictol/mdict-native/*.node'
@@ -93,6 +96,9 @@ win:
     - '!native/**'
     - '!scripts/**'
     - '!node_modules/**/*.map'
+    - '!node_modules/**/*.{ts,tsx,mts,cts}'
+    # ELD's used model is already bundled into the main process.
+    - '!node_modules/eld/**'
     - '!node_modules/@dictol/mdict-native/{src,target,test,node_modules,docs}/**'
     - '!node_modules/@dictol/mdict-native/{Cargo.lock,Cargo.toml,README.md,build.rs,build.mjs,index.d.ts,package-lock.json}'
     - '!node_modules/@dictol/mdict-native/*.node'
@@ -186,6 +192,9 @@ mac:
     - '!native/**'
     - '!scripts/**'
     - '!node_modules/**/*.map'
+    - '!node_modules/**/*.{ts,tsx,mts,cts}'
+    # ELD's used model is already bundled into the main process.
+    - '!node_modules/eld/**'
     - '!node_modules/@dictol/mdict-native/{src,target,test,node_modules,docs}/**'
     - '!node_modules/@dictol/mdict-native/{Cargo.lock,Cargo.toml,README.md,build.rs,build.mjs,index.d.ts,package-lock.json}'
     - '!node_modules/@dictol/mdict-native/*.node'

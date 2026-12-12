@@ -36,6 +36,8 @@ npm run build:electron -- --platform mac --arch arm64
 
 Electron 打包阶段执行类型检查和 electron-vite 构建，不重新编译原生依赖。macOS 系统翻译 helper 按架构生成到 native/system-translation/prebuilds/，打包时暂存到 resources/system-translation/。SQLite simple 扩展从 native/sqlite-simple/prebuilds/ 复制。打包时准备 sharp 目标依赖、排除其他架构文件、校验原生模块，再完成签名。
 
+各平台的安装包均排除 node_modules 中的 TypeScript 源码与类型声明（`.ts`、`.tsx`、`.mts`、`.cts`），以及已经编入主进程的 `eld` 原始依赖目录；运行所需的语言模型保留在主进程构建产物中。
+
 adblock 的产物保存在共享的 node_modules/adblock-rs/js/index.node，同一工作区内不要并行构建不同架构。分步构建时应先编译目标架构并紧接着打包，不要在两个阶段之间构建其他架构。macOS 完整跨架构构建在成功或失败后都会尝试恢复宿主 adblock；分步打包不做这种额外编译，需要时自行运行 npm run adblock:build 恢复宿主模块。
 
 ## 仅生成应用目录
