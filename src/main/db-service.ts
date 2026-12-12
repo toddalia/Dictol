@@ -50,6 +50,7 @@ import {
 } from './db/repository/wordbook-repository'
 import { WordbookTagRepository } from './db/repository/wordbook-tag-repository'
 import { createDictionaryAssetUrl } from './dictionary-entry-url'
+import { lookupDictionaryHeadwords, type ResolveBaseForms } from './lookup-dictionary-headwords'
 
 export type DictionaryStatus = 'pending' | 'importing' | 'ready' | 'error'
 
@@ -118,6 +119,7 @@ export type DictionaryMatch = {
   dictionaryId: string
   dictionaryName: string
   dictionaryIconUrl: string | null
+  headwords?: string[]
 }
 
 export type DictionaryEntryGroup = {
@@ -270,7 +272,8 @@ export class DBService {
   constructor(
     private readonly db: DictolDatabase,
     private readonly lexicon: { lookup(word: string): BuiltInLexiconEntry | null } | undefined,
-    private readonly dictionaryIndexProvider: DictionaryIndexProvider
+    private readonly dictionaryIndexProvider: DictionaryIndexProvider,
+    private readonly resolveBaseForms?: ResolveBaseForms
   ) {
     this.dictionaryRepo = new DictionaryRepository(db)
     this.dictionaryGroupRepo = new DictionaryGroupRepository(db)
@@ -1237,21 +1240,29 @@ export class DBService {
     const { dictionaries: scopedDictionaries, indexes } =
       await this.acquireScopedSearchDictionaries(groupId, onUnavailable)
     if (indexes.length === 0) return null
-    const service = new DidxQueryService(indexes)
-    const exact = await service.exact(query)
-    if (exact.length === 0) return null
+    const result = await lookupDictionaryHeadwords(indexes, query, this.resolveBaseForms)
+    if (!result) return null
 
-    const hitDictionaryIds = new Set(exact.map(({ dictionaryId }) => dictionaryId))
-    const matchedDictionaries = scopedDictionaries.filter(({ id }) => hitDictionaryIds.has(id))
+    const matchedDictionaries = scopedDictionaries
+      .filter(({ id }) => result.dictionaries.has(id))
+      .sort(
+        (a, b) =>
+          Number(result.dictionaries.get(b.id)?.exact) -
+          Number(result.dictionaries.get(a.id)?.exact)
+      )
     return {
-      word: exact[0].keyText,
-      normalizedWord: exact[0].normalizedKey,
+      word: result.word,
+      normalizedWord: result.normalizedWord,
       dictionaries: await Promise.all(
-        matchedDictionaries.map(async (dictionary) => ({
-          dictionaryId: String(dictionary.id),
-          dictionaryName: dictionary.name,
-          dictionaryIconUrl: await this.createDictionaryIconUrl(dictionary)
-        }))
+        matchedDictionaries.map(async (dictionary) => {
+          const headwords = result.dictionaries.get(dictionary.id)?.headwords
+          return {
+            dictionaryId: String(dictionary.id),
+            dictionaryName: dictionary.name,
+            dictionaryIconUrl: await this.createDictionaryIconUrl(dictionary),
+            ...(headwords ? { headwords } : {})
+          }
+        })
       )
     }
   }

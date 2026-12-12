@@ -1,9 +1,10 @@
 import { app } from 'electron'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import type { DictionaryLayout } from '../shared/dictionary-layout'
 import type { DictionaryDisplay } from '../shared/dictionary-display'
+import { MAX_HUNSPELL_PATH_LENGTH, type HunspellSourceSetting } from '../shared/hunspell'
 import type { ThemeMode } from '../shared/theme-mode'
 import type { TtsConfig } from '../shared/tts'
 import {
@@ -34,6 +35,7 @@ export type AppConfig = {
   aggregateLayout: 'vertical' | 'horizontal'
   dictionaryLayout: DictionaryLayout
   dictionaryDisplay: DictionaryDisplay
+  hunspell: HunspellSourceSetting[]
   featureFlags: {
     lookupWordOnSelection: boolean
     lookupOnDoubleCopy: boolean
@@ -73,6 +75,7 @@ const DEFAULT_CONFIG: AppConfig = {
   aggregateLayout: 'vertical',
   dictionaryLayout: 'single',
   dictionaryDisplay: 'icon',
+  hunspell: [],
   featureFlags: {
     lookupWordOnSelection: false,
     lookupOnDoubleCopy: false
@@ -200,6 +203,7 @@ function parseConfig(value: unknown): AppConfig {
     aggregateLayout?: unknown
     dictionaryLayout?: unknown
     dictionaryDisplay?: unknown
+    hunspell?: unknown
     featureFlags?: {
       lookupWordOnSelection?: unknown
       lookupOnDoubleCopy?: unknown
@@ -271,6 +275,7 @@ function parseConfig(value: unknown): AppConfig {
       candidate.dictionaryDisplay === 'name' || candidate.dictionaryDisplay === 'icon-and-name'
         ? candidate.dictionaryDisplay
         : DEFAULT_CONFIG.dictionaryDisplay,
+    hunspell: normalizeHunspellSources(candidate.hunspell),
     featureFlags: {
       lookupWordOnSelection:
         typeof candidate.featureFlags?.lookupWordOnSelection === 'boolean'
@@ -405,6 +410,7 @@ function cloneConfig(config: AppConfig): AppConfig {
     aggregateLayout: config.aggregateLayout,
     dictionaryLayout: config.dictionaryLayout,
     dictionaryDisplay: config.dictionaryDisplay,
+    hunspell: config.hunspell.map((source) => ({ ...source })),
     featureFlags: { ...config.featureFlags },
     shortcuts: { ...config.shortcuts },
     selection: {
@@ -431,6 +437,27 @@ function cloneConfig(config: AppConfig): AppConfig {
     },
     webServer: { ...config.webServer }
   }
+}
+
+function normalizeHunspellSources(value: unknown): HunspellSourceSetting[] {
+  if (!Array.isArray(value)) return []
+  const sources = new Map<string, HunspellSourceSetting>()
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) continue
+    const { path, name, enabled } = item as Partial<HunspellSourceSetting>
+    if (
+      typeof path === 'string' &&
+      path.length <= MAX_HUNSPELL_PATH_LENGTH &&
+      !path.includes('\0') &&
+      isAbsolute(path) &&
+      typeof name === 'string' &&
+      name.trim() &&
+      typeof enabled === 'boolean'
+    ) {
+      sources.set(path, { path, name, enabled })
+    }
+  }
+  return [...sources.values()]
 }
 
 function normalizeWebServerConfig(

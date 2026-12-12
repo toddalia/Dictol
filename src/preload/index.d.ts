@@ -18,6 +18,7 @@ import type { MainWindowSearchRequest } from '../shared/search-request'
 import type { AppMenuAction } from '../shared/app-menu'
 import type { DictionaryLayout } from '../shared/dictionary-layout'
 import type { DictionaryDisplay } from '../shared/dictionary-display'
+import type { HunspellSourceSetting } from '../shared/hunspell'
 import type { EmbedBrowserHistoryNavigationRequest } from '../shared/embed-browser'
 import type { ThemeMode } from '../shared/theme-mode'
 import type {
@@ -235,6 +236,12 @@ declare global {
         remove: (id: string) => Promise<void>
         reorder: (ids: string[]) => Promise<void>
       }
+      hunspell: {
+        list: () => Promise<HunspellSourceSetting[]>
+        import: () => Promise<HunspellSourceSetting | null>
+        setEnabled: (path: string, enabled: boolean) => Promise<void>
+        remove: (path: string) => Promise<void>
+      }
       entries: {
         search: (
           prefix: string,
@@ -259,6 +266,7 @@ declare global {
             dictionaryId: string
             dictionaryName: string
             dictionaryIconUrl: string | null
+            headwords?: string[]
           }[]
         } | null>
         listGroups: () => Promise<
@@ -585,7 +593,12 @@ declare global {
         ) => () => void
       }
       dictionaryView: {
-        show: (target: { dictionaryId: string; term: string; anchor?: string }) => Promise<void>
+        show: (target: {
+          dictionaryId: string
+          term: string
+          anchor?: string
+          headwords?: string[]
+        }) => Promise<void>
         showAggregate: (target: {
           term: string
           dictionaryId?: string

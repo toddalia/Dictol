@@ -3,7 +3,11 @@ import { LoaderCircle, Search } from 'lucide-react'
 import { useMatch, useNavigate, useSearchParams } from 'react-router-dom'
 import useDebounce from 'react-use/lib/useDebounce'
 
-import { useDictionarySearch, useDictionarySearchGroups } from '@/hooks/use-dictionary-entries'
+import {
+  useDictionarySearch,
+  useDictionarySearchGroups,
+  useResolveDictionarySearchSubmission
+} from '@/hooks/use-dictionary-entries'
 import { useReadyDictionaries } from '@/hooks/use-dictionaries'
 import { useDictionarySearchScope } from '@/hooks/use-dictionary-search-scope'
 import { useQueryHistory } from '@/hooks/use-query-history'
@@ -68,6 +72,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     [groups]
   )
   const { scopeId: activeScopeId, selectedScope } = useDictionarySearchScope(scopes)
+  const resolveSubmission = useResolveDictionarySearchSubmission()
   const {
     data: results = [],
     isFetching,
@@ -149,7 +154,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     [hidePopover, navigate, searchParams, setQuery]
   )
 
-  const openFirstResult = useCallback(
+  const submitSearch = useCallback(
     async (submittedQuery: string): Promise<void> => {
       const normalizedSubmittedQuery = submittedQuery.trim()
       if (!normalizedSubmittedQuery) {
@@ -158,22 +163,20 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
         return
       }
 
-      const currentSuggestion = suggestions[0]
+      const firstCandidate =
+        !isFetching && debouncedQuery.toLowerCase() === normalizedSubmittedQuery.toLowerCase()
+          ? suggestions[0]?.word
+          : undefined
+      const word = await resolveSubmission(normalizedSubmittedQuery, activeScopeId, firstCandidate)
       if (
-        currentSuggestion &&
-        !isFetching &&
-        normalizedSubmittedQuery.toLowerCase() === normalizedQuery.toLowerCase()
+        word &&
+        popoverOpenRef.current &&
+        useAppStore.getState().searchQuery.trim() === normalizedSubmittedQuery
       ) {
-        openWord(currentSuggestion.word)
-        return
+        openWord(word)
       }
-
-      const first = await window.dictol.entries
-        .search(normalizedSubmittedQuery, 1, activeScopeId)
-        .then((items) => items[0])
-      if (first) openWord(first.word)
     },
-    [activeScopeId, isFetching, normalizedQuery, openWord, suggestions]
+    [activeScopeId, debouncedQuery, isFetching, openWord, resolveSubmission, suggestions]
   )
 
   useEffect(() => window.dictol.searchPopover.onSelect(openWord), [openWord])
@@ -184,11 +187,11 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
   useEffect(
     () =>
       window.dictol.searchPopover.onSubmit((submittedQuery) => {
-        void openFirstResult(submittedQuery).catch((error: unknown) => {
-          console.error('Failed to open the first compact search result', error)
+        void submitSearch(submittedQuery).catch((error: unknown) => {
+          console.error('Failed to open the compact dictionary search result', error)
         })
       }),
-    [openFirstResult]
+    [submitSearch]
   )
   useEffect(() => window.dictol.searchPopover.onScopeMenuOpen(setScopeMenuOpen), [])
   useEffect(

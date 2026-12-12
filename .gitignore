@@ -13,6 +13,7 @@ test/
 !/tests/native/
 !/tests/main/
 !/tests/build/
+!/tests/hunspell/
 
 
 opendesign/
@@ -44,3 +45,6 @@ opendesign/
 
 /native/macos/target/
 /native/macos/node_modules/
+
+/native/hunspell/target/
+/native/hunspell/prebuilds/

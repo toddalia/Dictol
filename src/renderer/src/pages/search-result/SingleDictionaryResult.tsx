@@ -21,7 +21,7 @@ export function SingleDictionaryResult({
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedId = searchParams.get('dictionaryId')
   const active = dictionaries.find((item) => item.dictionaryId === requestedId) ?? dictionaries[0]!
-  const dictionaryId = active.dictionaryId
+  const { dictionaryId, headwords } = active
   const dictionaryDisplay = useAppStore((state) => state.dictionaryDisplay) ?? 'icon'
   const [result, setResult] = useState({ term, dictionaryId, failed: false })
   if (result.term !== term || result.dictionaryId !== dictionaryId) {
@@ -46,15 +46,21 @@ export function SingleDictionaryResult({
   useEffect(() => {
     if (isPlaceholderData) return
     let activeRequest = true
-    void window.dictol.dictionaryView.show({ dictionaryId, term, anchor }).catch(() => {
-      if (!activeRequest) return
-      window.dictol.dictionaryView.hide()
-      setResult({ dictionaryId, term, failed: true })
-    })
+    void window.dictol.dictionaryView
+      .show({ dictionaryId, term, anchor, headwords })
+      .then(() => {
+        if (!activeRequest) return
+        setResult((current) => (current.failed ? { ...current, failed: false } : current))
+      })
+      .catch(() => {
+        if (!activeRequest) return
+        window.dictol.dictionaryView.hide()
+        setResult({ dictionaryId, term, failed: true })
+      })
     return () => {
       activeRequest = false
     }
-  }, [anchor, dictionaryId, groupId, isPlaceholderData, term])
+  }, [anchor, dictionaryId, groupId, headwords, isPlaceholderData, term])
 
   useEffect(
     () =>

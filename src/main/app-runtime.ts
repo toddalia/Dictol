@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron'
 import { join } from 'node:path'
 
 import { AppConfigStore, type AppConfig } from './app-config'
+import { HunspellService } from './hunspell-service'
 import { TranslationActions } from './action/translation'
 import { ScreenshotOcrAction } from './action/screenshot-ocr'
 import { ClipboardTranslationAction } from './action/clipboard-translation'
@@ -60,6 +61,7 @@ export class AppRuntime {
   resourceCache: ResourceCache = new ResourceCache(join(app.getPath('userData'), 'resource-cache'))
   builtInLexicon: BuiltInLexiconService | undefined
   appConfig: AppConfigStore = new AppConfigStore()
+  readonly hunspell = new HunspellService(this.appConfig)
   webServerManager: WebServerManager = new WebServerManager(this.appConfig, () =>
     this.resourceCache.getRootDirectory()
   )
@@ -130,7 +132,12 @@ export class AppRuntime {
       )
     }
     this._dictionaryIndexManager = new DictionaryIndexManager(orm, getDictionaryIndexRoot())
-    this.dbService = new DBService(orm, this.builtInLexicon, this._dictionaryIndexManager)
+    this.dbService = new DBService(
+      orm,
+      this.builtInLexicon,
+      this._dictionaryIndexManager,
+      this.hunspell.getBaseForms
+    )
     this._mdictResourceManager = new MdictResourceManager(this.dbService)
     this.dbConnection = conn
   }
@@ -458,6 +465,7 @@ export class AppRuntime {
     this.webServerManager.dispose()
     this.aiLookupService.dispose()
     this.translationService.dispose()
+    this.hunspell.dispose()
     this._mdictResourceManager?.dispose()
     this._mdictResourceManager = undefined
     this._dictionaryIndexManager?.dispose()

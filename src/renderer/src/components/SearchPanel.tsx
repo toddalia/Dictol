@@ -12,7 +12,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 
-import { useDictionarySearch, useDictionarySearchGroups } from '@/hooks/use-dictionary-entries'
+import {
+  useDictionarySearch,
+  useDictionarySearchGroups,
+  useResolveDictionarySearchSubmission
+} from '@/hooks/use-dictionary-entries'
 import { useDictionarySearchScope } from '@/hooks/use-dictionary-search-scope'
 import { useOnlineDictionaries } from '@/hooks/use-online-dictionaries'
 import { useQueryHistory } from '@/hooks/use-query-history'
@@ -66,6 +70,14 @@ export const SearchPanel = (): React.JSX.Element => {
   } = useDictionarySearch(displayInCompactMode ? '' : debouncedQuery, 50, groupId)
   const { data: onlineDictionaries = [] } = useOnlineDictionaries()
   const { data: history = [] } = useQueryHistory()
+  const resolveSubmission = useResolveDictionarySearchSubmission()
+  const submissionVersion = useRef(0)
+  useEffect(
+    () => () => {
+      submissionVersion.current += 1
+    },
+    [groupId]
+  )
 
   const createSearchResultPath = useCallback(
     (word: string): string => {
@@ -124,27 +136,8 @@ export const SearchPanel = (): React.JSX.Element => {
     [updateSelectedCandidateIndex]
   )
 
-  const openFirstResult = useCallback(async (): Promise<void> => {
-    if (!normalizedQuery) return
-    const first =
-      debouncedQuery.toLowerCase() === normalizedQuery.toLowerCase() && !isFetching
-        ? results[0]
-        : undefined
-    const currentFirst =
-      first ??
-      (await window.dictol.entries.search(normalizedQuery, 1, groupId).then((items) => items[0]))
-    await navigate(createSearchResultPath(currentFirst?.word ?? normalizedQuery))
-  }, [
-    createSearchResultPath,
-    debouncedQuery,
-    groupId,
-    isFetching,
-    navigate,
-    normalizedQuery,
-    results
-  ])
-
-  const openSelectedCandidate = useCallback(async (): Promise<void> => {
+  const submitSearch = useCallback(async (): Promise<void> => {
+    const version = ++submissionVersion.current
     if (!hasQuery) {
       const historyItem = recentHistory[selectedCandidateIndex]
       if (!historyItem) return
@@ -153,26 +146,31 @@ export const SearchPanel = (): React.JSX.Element => {
       return
     }
 
-    const selectedResult = results[selectedCandidateIndex]
-    if (
-      selectedResult &&
-      !isFetching &&
-      debouncedQuery.toLowerCase() === normalizedQuery.toLowerCase()
-    ) {
+    const currentResults =
+      !isFetching && debouncedQuery.toLowerCase() === normalizedQuery.toLowerCase() ? results : []
+    const selectedResult = currentResults[selectedCandidateIndex]
+    if (selectedResult) {
       await navigate(createSearchResultPath(selectedResult.word))
       return
     }
 
-    await openFirstResult()
+    const word = await resolveSubmission(normalizedQuery, groupId, currentResults[0]?.word)
+    if (
+      version !== submissionVersion.current ||
+      useAppStore.getState().searchQuery.trim() !== normalizedQuery
+    )
+      return
+    await navigate(createSearchResultPath(word ?? normalizedQuery))
   }, [
     createSearchResultPath,
     debouncedQuery,
+    groupId,
     hasQuery,
     isFetching,
     navigate,
     normalizedQuery,
-    openFirstResult,
     recentHistory,
+    resolveSubmission,
     results,
     selectedCandidateIndex,
     setSearchQuery
@@ -196,6 +194,7 @@ export const SearchPanel = (): React.JSX.Element => {
             className="h-9 border-[var(--border-strong)] bg-card px-7 pr-14 shadow-none"
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 if (candidateCount === 0) return
                 event.preventDefault()
@@ -211,8 +210,8 @@ export const SearchPanel = (): React.JSX.Element => {
               }
               if (event.key === 'Enter') {
                 event.preventDefault()
-                void openSelectedCandidate().catch((error: unknown) => {
-                  console.error('Failed to open the selected dictionary result', error)
+                void submitSearch().catch((error: unknown) => {
+                  console.error('Failed to open the dictionary search result', error)
                 })
               }
             }}

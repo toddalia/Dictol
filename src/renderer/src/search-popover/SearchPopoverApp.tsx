@@ -54,19 +54,30 @@ export function SearchPopoverApp(): React.JSX.Element {
   const latestPayloadRef = useRef<SearchPopoverPayload>(initialPayload)
   const [payload, setPayload] = useState<SearchPopoverPayload>(initialPayload)
   const [query, setQuery] = useState('')
-  const [selectedIndex, setSelectedIndex] = useState(-1)
+  const [selectedWord, setSelectedWord] = useState<string | null>(null)
   const [scopeId, setScopeId] = useState<string | null>(null)
   const scopeVersion = useRef(0)
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
   const optionRefs = useRef(new Map<number, HTMLButtonElement>())
+  const matchesCurrentQuery = payload.query.trim() === query.trim() && payload.scopeId === scopeId
+  const explicitIndex = matchesCurrentQuery
+    ? payload.items.findIndex((item) => item.word === selectedWord)
+    : -1
+  const selectedIndex = explicitIndex >= 0 ? explicitIndex : payload.selectedIndex
 
   useEffect(
     () =>
       window.dictolSearchPopover.onUpdate((nextPayload) => {
+        const previousPayload = latestPayloadRef.current
         latestPayloadRef.current = nextPayload
         setPayload(nextPayload)
-        setSelectedIndex(nextPayload.selectedIndex)
+        if (
+          previousPayload.query !== nextPayload.query ||
+          previousPayload.scopeId !== nextPayload.scopeId
+        ) {
+          setSelectedWord(null)
+        }
       }),
     []
   )
@@ -89,7 +100,7 @@ export function SearchPopoverApp(): React.JSX.Element {
       window.dictolSearchPopover.onFocus(() => {
         const nextPayload = latestPayloadRef.current
         setQuery(nextPayload.query)
-        setSelectedIndex(nextPayload.selectedIndex)
+        setSelectedWord(null)
         setScopeMenuOpen(false)
         setFocusRequest((request) => request + 1)
       }),
@@ -111,13 +122,13 @@ export function SearchPopoverApp(): React.JSX.Element {
 
   const updateQuery = (nextQuery: string): void => {
     setQuery(nextQuery)
-    setSelectedIndex(0)
+    setSelectedWord(null)
     window.dictolSearchPopover.changeQuery(nextQuery)
   }
 
   const openSelectedItem = (): void => {
     const item = payload.items[selectedIndex]
-    if (item) {
+    if (item && (explicitIndex >= 0 || (!query.trim() && item.recent))) {
       window.dictolSearchPopover.select(item.word)
       return
     }
@@ -145,6 +156,7 @@ export function SearchPopoverApp(): React.JSX.Element {
           maxLength={200}
           onChange={(event) => updateQuery(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') {
               event.preventDefault()
               if (scopeMenuOpen) {
@@ -155,13 +167,13 @@ export function SearchPopoverApp(): React.JSX.Element {
               return
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              if (payload.items.length === 0) return
+              if (!matchesCurrentQuery || payload.items.length === 0) return
               event.preventDefault()
               const direction = event.key === 'ArrowDown' ? 1 : -1
-              setSelectedIndex(
-                (current) =>
-                  (Math.max(0, current) + direction + payload.items.length) % payload.items.length
-              )
+              const nextIndex =
+                (Math.max(0, selectedIndex) + direction + payload.items.length) %
+                payload.items.length
+              setSelectedWord(payload.items[nextIndex]!.word)
               return
             }
             if (event.key === 'Enter') {
@@ -295,7 +307,9 @@ export function SearchPopoverApp(): React.JSX.Element {
                       )}
                       key={`${item.word}:${index}`}
                       onClick={() => window.dictolSearchPopover.select(item.word)}
-                      onPointerMove={() => setSelectedIndex(index)}
+                      onPointerMove={() => {
+                        if (matchesCurrentQuery) setSelectedWord(item.word)
+                      }}
                       role="option"
                       type="button"
                     >

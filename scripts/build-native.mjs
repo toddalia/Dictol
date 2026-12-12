@@ -70,7 +70,7 @@ runNpm(['--prefix', join(root, 'native', 'mdict'), 'run', 'build', '--', '--targ
 })
 if (target === 'x86_64-pc-windows-msvc') verifyWindowsX64Binding(join(root, 'native', 'mdict'))
 
-const projects = ['accessibility', 'ocr']
+const projects = ['accessibility', 'ocr', 'hunspell']
 if (target.endsWith('-apple-darwin')) projects.push('macos')
 for (const project of projects) {
   execFileSync(process.execPath, [join(root, 'native', project, 'build.mjs'), '--target', target], {

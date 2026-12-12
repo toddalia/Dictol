@@ -8,6 +8,7 @@ import { DictionaryManagementLayout } from '@/pages/DictionaryManagementLayout'
 import { DictionaryGroupsPage } from '@/pages/DictionaryGroupsPage'
 import { ExcerptsPage } from '@/pages/ExcerptsPage'
 import { HistoryPage } from '@/pages/HistoryPage'
+import { HunspellSourcesPage } from '@/pages/HunspellSourcesPage'
 import { SearchPage } from '@/pages/SearchPage'
 import { SearchResultPage } from '@/pages/SearchResultPage'
 import { SettingsPage } from '@/pages/SettingsPage'
@@ -48,7 +49,8 @@ export const router = createHashRouter([
             element: <DictionaryManagementLayout />,
             children: [
               { path: 'local', element: <DictionariesPage /> },
-              { path: 'online', element: <OnlineDictionariesList /> }
+              { path: 'online', element: <OnlineDictionariesList /> },
+              { path: 'hunspell', element: <HunspellSourcesPage /> }
             ]
           },
           { path: 'groups', element: <DictionaryGroupsPage /> },
