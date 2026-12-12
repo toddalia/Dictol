@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SelectionTranslationWorkbench } from './SelectionTranslationWorkbench'
 import type { TtsPlayback } from '../../../shared/tts'
+import type { SelectionSurfaceChromeMaterial } from '../../../shared/window-chrome'
 import type {
   SelectionTranslationPayload,
   TranslationEvent,
@@ -17,7 +18,7 @@ declare global {
   interface Window {
     dictolSelectionTranslation: {
       tts: TtsPlayback
-      chromeMaterial: 'glass' | 'vibrancy' | 'mica' | null
+      chromeMaterial: SelectionSurfaceChromeMaterial
       onUpdate: (callback: (payload: SelectionTranslationPayload) => void) => () => void
       getConfig: () => Promise<TranslationPublicConfig | null>
       resolveTargetLanguage: (text: string) => Promise<TranslationLanguage | null>

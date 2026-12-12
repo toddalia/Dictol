@@ -10,7 +10,11 @@ import {
   SELECTION_TRANSLATION_MAX_HEIGHT,
   SELECTION_TRANSLATION_WIDTH
 } from '../shared/translation'
-import { getMainWindowChromeMaterial, MAIN_WINDOW_TITLEBAR_HEIGHT } from '../shared/window-chrome'
+import {
+  getMainWindowChromeMaterial,
+  getSelectionSurfaceChromeMaterial,
+  MAIN_WINDOW_TITLEBAR_HEIGHT
+} from '../shared/window-chrome'
 import { DICTIONARY_SESSION_PARTITION, EMBED_BROWSER_SESSION_PARTITION } from './entry-assets'
 import { resolvePreloadPath } from './output-path'
 import {
@@ -58,6 +62,10 @@ const ocrHighlightPage = `data:text/html;charset=utf-8,${encodeURIComponent(`<!d
 
 export class WindowManager {
   private readonly chromeMaterial = getMainWindowChromeMaterial(
+    process.platform,
+    process.getSystemVersion()
+  )
+  private readonly selectionChromeMaterial = getSelectionSurfaceChromeMaterial(
     process.platform,
     process.getSystemVersion()
   )
@@ -353,12 +361,12 @@ export class WindowManager {
               vibrancy: 'sidebar' as const,
               visualEffectState: 'followWindow' as const
             }
-        : this.chromeMaterial === 'mica'
-          ? { backgroundMaterial: 'mica' as const }
+        : this.selectionChromeMaterial === 'acrylic'
+          ? { backgroundMaterial: 'acrylic' as const }
           : {}),
       backgroundColor: getMainWindowBackgroundColor(
         darkMode,
-        this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
+        this.selectionChromeMaterial !== null
       ),
       resizable: true,
       minimizable: false,
@@ -634,12 +642,12 @@ export class WindowManager {
               vibrancy: 'sidebar' as const,
               visualEffectState: 'followWindow' as const
             }
-        : this.chromeMaterial === 'mica'
-          ? { backgroundMaterial: 'mica' as const }
+        : this.selectionChromeMaterial === 'acrylic'
+          ? { backgroundMaterial: 'acrylic' as const }
           : {}),
       backgroundColor: getMainWindowBackgroundColor(
         darkMode,
-        this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
+        this.selectionChromeMaterial !== null
       ),
       resizable: false,
       minimizable: false,
@@ -927,10 +935,7 @@ export class WindowManager {
     const explanationWindow = this.selectionExplanationWindow
     if (explanationWindow && !explanationWindow.isDestroyed()) {
       explanationWindow.setBackgroundColor(
-        getMainWindowBackgroundColor(
-          useDarkColors,
-          this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
-        )
+        getMainWindowBackgroundColor(useDarkColors, this.selectionChromeMaterial !== null)
       )
     }
     if (this.selectionExplanationView && !this.selectionExplanationView.isDestroyed) {
@@ -939,10 +944,7 @@ export class WindowManager {
     const translationWindow = this.selectionTranslationWindow
     if (translationWindow && !translationWindow.isDestroyed()) {
       translationWindow.setBackgroundColor(
-        getMainWindowBackgroundColor(
-          useDarkColors,
-          this.selectionLiquidGlassEnabled || this.chromeMaterial !== null
-        )
+        getMainWindowBackgroundColor(useDarkColors, this.selectionChromeMaterial !== null)
       )
     }
     const customCssEditorWindow = this.customCssEditorWindow

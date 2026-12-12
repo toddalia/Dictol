@@ -68,8 +68,7 @@ body,
   background: var(--context-window-background);
 }
 
-:root[data-chrome-material]:not([data-chrome-material='glass'])
-  .selection-explanation-window[data-mode='ocr-ai'] {
+:root[data-chrome-material='vibrancy'] .selection-explanation-window[data-mode='ocr-ai'] {
   background: color-mix(
     in srgb,
     var(--context-window-background) var(--window-chrome-opacity),

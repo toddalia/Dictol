@@ -353,6 +353,10 @@ body [data-sonner-toaster].toaster [data-sonner-toast] * {
   --window-chrome-opacity: 40%;
 }
 
+:root[data-chrome-material='acrylic'] {
+  --window-chrome-background: light-dark(rgb(252 252 252 / 75%), rgb(32 32 32 / 75%));
+}
+
 :root[data-chrome-material][data-window-active='false'] {
   --window-chrome-opacity: 100%;
 }

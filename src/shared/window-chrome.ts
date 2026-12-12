@@ -1,6 +1,12 @@
 export const MAIN_WINDOW_TITLEBAR_HEIGHT = 44
 export const MAIN_WINDOW_TITLEBAR_CONTROL_HEIGHT = 30
 
+export type SelectionSurfaceChromeMaterial = 'glass' | 'vibrancy' | 'acrylic' | null
+
+function supportsWindowsSystemBackdrop(platform: NodeJS.Platform, systemVersion: string): boolean {
+  return platform === 'win32' && Number(systemVersion.split('.')[2]) >= 22621
+}
+
 export function isMacosLiquidGlassVersion(
   platform: NodeJS.Platform,
   systemVersion: string
@@ -15,14 +21,16 @@ export function getMainWindowChromeMaterial(
   systemVersion: string
 ): 'vibrancy' | 'mica' | null {
   if (platform === 'darwin') return 'vibrancy'
-  if (platform === 'win32' && Number(systemVersion.split('.')[2]) >= 22621) return 'mica'
+  if (supportsWindowsSystemBackdrop(platform, systemVersion)) return 'mica'
   return null
 }
 
 export function getSelectionSurfaceChromeMaterial(
   platform: NodeJS.Platform,
   systemVersion: string
-): 'glass' | 'vibrancy' | 'mica' | null {
-  if (isMacosLiquidGlassVersion(platform, systemVersion)) return 'glass'
-  return getMainWindowChromeMaterial(platform, systemVersion)
+): SelectionSurfaceChromeMaterial {
+  if (platform === 'darwin') {
+    return isMacosLiquidGlassVersion(platform, systemVersion) ? 'glass' : 'vibrancy'
+  }
+  return supportsWindowsSystemBackdrop(platform, systemVersion) ? 'acrylic' : null
 }

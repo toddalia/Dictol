@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useAppChrome } from '@/hooks/use-app-chrome'
 import type { SelectionExplanationPayload } from '../../../shared/selection-explanation'
 import type { TtsPlayback } from '../../../shared/tts'
+import type { SelectionSurfaceChromeMaterial } from '../../../shared/window-chrome'
 import { AiExplanation } from './AiExplanation'
 import { DictionaryExplanation } from './DictionaryExplanation'
 import { OcrAiExplanation } from './OcrAiExplanation'
@@ -12,7 +13,7 @@ declare global {
     dictolSelectionExplanation: {
       tts: TtsPlayback
       nativeRoundedWindow: boolean
-      chromeMaterial: 'glass' | 'vibrancy' | 'mica' | null
+      chromeMaterial: SelectionSurfaceChromeMaterial
       onUpdate: (callback: (payload: SelectionExplanationPayload) => void) => () => void
       loadingReady: (requestId: number) => void
       lookupWord: (word: string) => void
