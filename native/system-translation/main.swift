@@ -129,6 +129,7 @@ private func write(_ result: TranslationOutput) {
     FileHandle.standardOutput.write(data)
 }
 
+#if compiler(>=6.2)
 @available(macOS 26.0, *)
 private func translateInstalled(
     text: String,
@@ -158,6 +159,7 @@ private func translateInstalled(
         ))
     }
 }
+#endif
 
 @main
 private struct Program {
@@ -177,6 +179,7 @@ private struct Program {
             let sourceLanguage = Locale.Language(identifier: resolvedSource)
             let targetLanguage = Locale.Language(identifier: input.targetLanguage)
 
+#if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 Task {
                     await translateInstalled(
@@ -188,6 +191,7 @@ private struct Program {
                 }
                 dispatchMain()
             }
+#endif
 
             // Run NSApplication directly on the main thread (outside MainActor/dispatch_main_queue)
             // so SwiftUI .translationTask continuations can resume on MainActor without deadlocking.
