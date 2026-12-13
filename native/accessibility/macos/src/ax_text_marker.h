@@ -2,21 +2,34 @@
 #define DICTOL_AX_TEXT_MARKER_H
 
 #import <ApplicationServices/ApplicationServices.h>
+#import <dlfcn.h>
 
-// 部分 macOS SDK 的 ApplicationServices 伞形头文件不会导出这些 AXTextMarker 常量，
-// 且 HIServices 子框架头文件路径在不同 Xcode 版本间不一致。
-// 这里显式声明运行时符号（10.10+），避免依赖 SDK 内部头文件布局。
-extern CFStringRef kAXLengthForTextMarkerRangeParameterizedAttribute;
-extern CFStringRef kAXStringForTextMarkerRangeParameterizedAttribute;
-extern CFStringRef kAXAttributedStringForTextMarkerRangeParameterizedAttribute;
-extern CFStringRef kAXUIElementForTextMarkerParameterizedAttribute;
-extern CFStringRef kAXTextMarkerRangeForUIElementParameterizedAttribute;
-extern CFStringRef kAXPreviousTextMarkerForTextMarkerParameterizedAttribute;
-extern CFStringRef kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute;
-extern CFStringRef kAXBoundsForTextMarkerRangeParameterizedAttribute;
-extern CFStringRef kAXSelectedTextMarkerRangeAttribute;
-// macOS 14 起提供；调用方必须使用 @available(macOS 14.0, *) 守卫。
-extern CFStringRef kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute
-    API_AVAILABLE(macos(14.0));
+// 这些 AXTextMarker 常量在不同 macOS 版本和 SDK 间可用性不一致：
+// - 部分 SDK 的 ApplicationServices 伞形头文件不导出声明；
+// - 部分符号（如 AttributedString / UnorderedTextMarkers）只在较新系统中存在。
+// 直接 extern 声明会让低版本系统在加载 .node 时被 dyld 以 symbol not found 拒绝，
+// 因此在运行时通过 dlsym 查找：符号缺失时返回 NULL，交给 AX API 以错误返回。
+#define DICTOL_AX_SYMBOL(name) ((CFStringRef)dlsym(RTLD_DEFAULT, name))
+
+#define kAXLengthForTextMarkerRangeParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXLengthForTextMarkerRangeParameterizedAttribute")
+#define kAXStringForTextMarkerRangeParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXStringForTextMarkerRangeParameterizedAttribute")
+#define kAXAttributedStringForTextMarkerRangeParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXAttributedStringForTextMarkerRangeParameterizedAttribute")
+#define kAXUIElementForTextMarkerParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXUIElementForTextMarkerParameterizedAttribute")
+#define kAXTextMarkerRangeForUIElementParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXTextMarkerRangeForUIElementParameterizedAttribute")
+#define kAXPreviousTextMarkerForTextMarkerParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXPreviousTextMarkerForTextMarkerParameterizedAttribute")
+#define kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXParagraphTextMarkerRangeForTextMarkerParameterizedAttribute")
+#define kAXBoundsForTextMarkerRangeParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXBoundsForTextMarkerRangeParameterizedAttribute")
+#define kAXSelectedTextMarkerRangeAttribute \
+    DICTOL_AX_SYMBOL("kAXSelectedTextMarkerRangeAttribute")
+#define kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute \
+    DICTOL_AX_SYMBOL("kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute")
 
 #endif
