@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#import "ax_text_marker.h"
+
 // 判断屏幕坐标是否位于当前进程的任一窗口内。
 // An AX hit test against our own window calls Electron's accessibilityHitTest
 // in this process. That callback must run on the AppKit main thread.
@@ -945,8 +947,16 @@ static NSDictionary *selection_context_for_markers(AXUIElementRef element) {
     CFRelease(value);
     if (!anchor || !focus) return nil;
     // Providers can report anchor and focus in drag order. Sort them in document order.
-    id ordered = marker_parameter(element, kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute,
-                                  (__bridge CFArrayRef)@[anchor, focus]);
+    // kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute 是 macOS 14+；
+    // macOS 12/13 直接按 anchor→focus 构造范围，顺序颠倒时后续校验会返回空结果。
+    id ordered;
+    if (@available(macOS 14.0, *)) {
+        ordered = marker_parameter(element, kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute,
+                                   (__bridge CFArrayRef)@[anchor, focus]);
+    } else {
+        ordered = CFBridgingRelease(AXTextMarkerRangeCreate(NULL, (__bridge AXTextMarkerRef)anchor,
+                                                            (__bridge AXTextMarkerRef)focus));
+    }
     if (!ordered || CFGetTypeID((__bridge CFTypeRef)ordered) != AXTextMarkerRangeGetTypeID()) return nil;
     NSString *selected = bounded_marker_text(element, (__bridge AXTextMarkerRangeRef)ordered,
                                              selection_max_length);

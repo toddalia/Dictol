@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #import "editable_replacement.h"
+#import "ax_text_marker.h"
 
 static const NSUInteger DICTOL_REPLACEMENT_MAX_TEXT_LENGTH = 10000;
 static const NSUInteger DICTOL_MAX_PASTEBOARD_BACKUP_BYTES = 32 * 1024 * 1024;
@@ -537,9 +538,14 @@ static BOOL try_read_ax_selection_on_node(AXUIElementRef element,
             AXTextMarkerRef end = AXTextMarkerRangeCopyEndMarker(rawMarkerRange);
             BOOL nonCollapsed = start && end && !CFEqual(start, end);
             if (nonCollapsed) {
-                id orderedObj = copy_ax_param(element,
-                                              kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute,
-                                              (__bridge CFArrayRef)@[(__bridge id)start, (__bridge id)end]);
+                // kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute 是 macOS 14+；
+                // 12/13 直接使用原始 marker 范围，顺序颠倒时由后续长度校验兜底。
+                id orderedObj = nil;
+                if (@available(macOS 14.0, *)) {
+                    orderedObj = copy_ax_param(
+                        element, kAXTextMarkerRangeForUnorderedTextMarkersParameterizedAttribute,
+                        (__bridge CFArrayRef)@[(__bridge id)start, (__bridge id)end]);
+                }
                 AXTextMarkerRangeRef targetRange =
                     (orderedObj && CFGetTypeID((__bridge CFTypeRef)orderedObj) == AXTextMarkerRangeGetTypeID())
                         ? (__bridge AXTextMarkerRangeRef)orderedObj
