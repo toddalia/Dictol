@@ -3,7 +3,11 @@ import selectorParser from 'postcss-selector-parser'
 import valueParser from 'postcss-value-parser'
 import { parse, serialize } from 'parse5'
 import { ENTRY_SCHEME } from './entry-assets'
-import { parseNativeDictionaryResourcePath } from './dictionary-entry-url'
+import {
+  encodeNativeDictionaryAudioResourcePath,
+  parseNativeDictionaryResourcePath,
+  rewriteNativeDictionaryResourceUrl
+} from './dictionary-entry-url'
 import {
   RESOURCE_SOURCE_TAGS,
   addLazyLoadingToImage,
@@ -177,25 +181,14 @@ function rewriteDictionaryHref(
     return { href: rewriteEntryHref(href, dictionaryId), isAudio: false }
   }
 
-  // 发音按钮
+  // 发音按钮：与单词典管线共用归一化逻辑，payload 进 path 并逐段编码
   if (/^(?:sound|snd|audio):\/\//i.test(href)) {
-    try {
-      const url = new URL(href)
-      const resourcePath = url.hostname ? `/${url.hostname}${url.pathname}` : url.pathname
-      if (target === 'web') {
-        const normalizedPath = resourcePath.replace(/^\/+/, '')
-        return {
-          href: `/api/dict/${dictionaryId}/${normalizedPath}${url.search}${url.hash}`,
-          isAudio: true
-        }
-      }
-      return {
-        href: `${url.protocol}//dictionary-${dictionaryId}.dictol${resourcePath}${url.search}${url.hash}`,
-        isAudio: true
-      }
-    } catch {
-      return { href, isAudio: false }
+    const encodedPath = encodeNativeDictionaryAudioResourcePath(href)
+    if (!encodedPath) return { href, isAudio: false }
+    if (target === 'web') {
+      return { href: `/api/dict/${dictionaryId}/${encodedPath}`, isAudio: true }
     }
+    return { href: rewriteNativeDictionaryResourceUrl(href, dictionaryId), isAudio: true }
   }
   return { href, isAudio: false }
 }

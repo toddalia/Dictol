@@ -192,6 +192,89 @@ export function parseNativeDictionaryResourceLocation(
   return dictionaryId === null || resourcePath === null ? null : { dictionaryId, resourcePath }
 }
 
+const NATIVE_AUDIO_SCHEMES = ['sound', 'snd', 'audio'] as const
+
+/**
+ * 把词典内部的音源链接（`sound://`、`snd://`、`audio://`）归一化为携带 dictionary ID 的形式。
+ *
+ * 词典把 MDD 资源路径整段写在 `sound://` 之后（例如 `sound://hwd/bre/2/x.mp3`，其中 `hwd`
+ * 是资源目录的第一段），但 URL 解析会把第一段当 authority：`hwd` 变成 hostname 且被折叠成
+ * 小写，`a:b.mp3` 被当成非法端口，`a@b.mp3` 被拆成 userinfo，`a#b.mp3` 被截成 fragment。
+ *
+ * 这里把 payload 当作不透明资源路径：不进 authority，也不走 URL 解析，而是先
+ * `decodeURIComponent` 一次再逐段 `encodeURIComponent` 塞进 path，dictionary ID 写进
+ * authority：
+ *   sound://<payload> → sound://dictionary-<id>.dictol/<encoded payload>
+ * 输出形式与多词典聚合模式一致，复用同一套资源解析路径；文件名里的 `:`、`@`、`#`、`?`、
+ * 大小写、空格与非 ASCII 字符由构造保证原样往返。
+ */
+export function rewriteNativeDictionaryResourceUrl(value: string, dictionaryId: number): string {
+  const trimmed = value.trim()
+  if (!trimmed) return value
+  const numericDictionaryId = parsePositiveSafeInteger(String(dictionaryId))
+  if (numericDictionaryId === null) return value
+
+  for (const scheme of NATIVE_AUDIO_SCHEMES) {
+    const prefix = `${scheme}://`
+    if (!trimmed.toLowerCase().startsWith(prefix)) continue
+    // 已经是 dictionary-N.dictol 形式，避免重复改写
+    if (parseNativeDictionaryResourceLocation(trimmed, scheme)) return value
+    const encodedPath = encodeNativeAudioPayload(trimmed.slice(prefix.length))
+    if (!encodedPath) return value
+    return `${scheme}://dictionary-${numericDictionaryId}.dictol/${encodedPath}`
+  }
+
+  return value
+}
+
+/**
+ * 取出音源链接归一化后的资源路径（逐段百分号编码），无法识别时返回 null。
+ * 供聚合模式的 web 目标复用同一套编码，保证 `/api/dict/<id>/<path>` 与桌面端一致。
+ */
+export function encodeNativeDictionaryAudioResourcePath(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+
+  for (const scheme of NATIVE_AUDIO_SCHEMES) {
+    const prefix = `${scheme}://`
+    if (!trimmed.toLowerCase().startsWith(prefix)) continue
+    const location = parseNativeDictionaryResourceLocation(trimmed, scheme)
+    if (location) {
+      return location.resourcePath.split('/').map(encodeURIComponent).join('/')
+    }
+    return encodeNativeAudioPayload(trimmed.slice(prefix.length))
+  }
+
+  return null
+}
+
+/** 把 `sound://` 之后的原始 payload 当作不透明资源路径：解码一次、校验后逐段编码。 */
+function encodeNativeAudioPayload(payload: string): string | null {
+  if (!payload) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(payload)
+  } catch {
+    decoded = payload
+  }
+
+  if (
+    decoded.includes('\\') ||
+    Array.from(decoded).some((character) => {
+      const codePoint = character.codePointAt(0) ?? 0
+      return codePoint <= 0x1f || codePoint === 0x7f
+    })
+  ) {
+    return null
+  }
+
+  const segments = decoded.split('/').filter(Boolean)
+  if (segments.length === 0 || segments.some((part) => part === '.' || part === '..')) {
+    return null
+  }
+  return segments.map(encodeURIComponent).join('/')
+}
+
 function parseDictionaryHostname(hostname: string): number | null {
   const match = /^dictionary-(\d+)\.dictol$/.exec(hostname)
   return match ? parsePositiveSafeInteger(match[1]) : null
