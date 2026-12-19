@@ -62,17 +62,21 @@ export function AggregateDictionaryResult({
         anchor,
         ...(isAutoNavRef.current ? { dictionaryId: focusDictionaryId } : {})
       })
+      .then(() => {
+        if (!activeRequest) return
+        setResult((current) => (current.failed ? { ...current, failed: false } : current))
+      })
       .catch(() => {
         if (!activeRequest) return
         setResult((current) => ({ ...current, term, failed: true }))
       })
       .finally(() => {
-        isAutoNavRef.current = false
+        if (activeRequest) isAutoNavRef.current = false
       })
     return () => {
       activeRequest = false
     }
-  }, [anchor, focusDictionaryId, groupId, isPlaceholderData, term])
+  }, [anchor, dictionaries, focusDictionaryId, groupId, isPlaceholderData, term])
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">

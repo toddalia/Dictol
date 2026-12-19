@@ -2,6 +2,7 @@ export type SearchPopoverItem = {
   word: string
   description: string
   recent: boolean
+  isBaseForm?: boolean
 }
 
 export type SearchPopoverScope = {
@@ -14,6 +15,7 @@ export type SearchPopoverPayload = {
   query: string
   items: SearchPopoverItem[]
   selectedIndex: number
+  searchPending: boolean
   status?: 'loading' | 'empty' | 'error'
   error?: string
   scopes: SearchPopoverScope[]

@@ -13,7 +13,13 @@ import { runNpm } from '../../scripts/run-npm.mjs'
 const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
 const originalArch = Object.getOwnPropertyDescriptor(process, 'arch')
 const originalArgv = process.argv
-const envNames = ['npm_execpath', 'WIN_CSC_FILE', 'WIN_CSC_PASSWORD', 'WIN_CSC_KEY_PASSWORD']
+const envNames = [
+  'npm_execpath',
+  'WIN_CSC_FILE',
+  'WIN_CSC_PASSWORD',
+  'WIN_CSC_KEY_PASSWORD',
+  'MACOSX_DEPLOYMENT_TARGET'
+]
 let savedEnv
 let calls
 let failScript
@@ -98,6 +104,13 @@ for (const [arch, target] of [
     assert.ok(calls.every((call) => call.env.MACOSX_DEPLOYMENT_TARGET === '13.0'))
   })
 }
+
+test('macOS native builds respect an explicit deployment target', async () => {
+  host('darwin', 'arm64')
+  process.env.MACOSX_DEPLOYMENT_TARGET = '12.0'
+  await runScript('build-native-dependencies', ['--platform', 'mac', '--arch', 'arm64'])
+  assert.ok(calls.every((call) => call.env.MACOSX_DEPLOYMENT_TARGET === '12.0'))
+})
 
 test('Windows packaging validates signing before any build', () => {
   assert.throws(() => buildApplication('win', 'x64', [], true), /WIN_CSC_PASSWORD/)

@@ -16,7 +16,7 @@ if (values.help) {
   const { platform, arch } = values
   const target = getBuildTarget(platform, arch)
   const env = { ...process.env }
-  if (platform === 'mac') env.MACOSX_DEPLOYMENT_TARGET = '13.0'
+  if (platform === 'mac') env.MACOSX_DEPLOYMENT_TARGET ||= '13.0'
   const npm = (script, args) =>
     runNpm(['run', script, '--', ...args], {
       cwd: join(import.meta.dirname, '..'),

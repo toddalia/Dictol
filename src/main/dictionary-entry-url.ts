@@ -1,5 +1,6 @@
 import { DICTOL_ASSET_SCHEME, ENTRY_SCHEME } from './entry-assets'
 import type { DictionaryLookupRequest } from '../shared/dictionary-navigation'
+import { MAX_HUNSPELL_FORMS } from '../shared/hunspell'
 
 export const ENTRY_LOOKUP_PATH = '/_dictol-lookup'
 export const ENTRY_AGGREGATE_PATH = '/__dictol_aggregate'
@@ -7,6 +8,7 @@ export const ENTRY_AGGREGATE_PATH = '/__dictol_aggregate'
 export type DictionaryEntryLocation = {
   dictionaryId: number
   term: string
+  headwords?: string[]
 }
 
 export type DictionaryAggregateLocation = {
@@ -23,7 +25,7 @@ export type NativeDictionaryResourceLocation = DictionaryResourceLocation
 export function createDictionaryEntryUrl(
   dictionaryId: string | number,
   term: string,
-  options: { preview?: boolean; anchor?: string } = {}
+  options: { preview?: boolean; anchor?: string; headwords?: readonly string[] } = {}
 ): string {
   const numericDictionaryId = parsePositiveSafeInteger(String(dictionaryId))
   if (numericDictionaryId === null) throw new Error('Invalid dictionary ID')
@@ -34,6 +36,10 @@ export function createDictionaryEntryUrl(
     `${ENTRY_SCHEME}://dictionary-${numericDictionaryId}.dictol${ENTRY_LOOKUP_PATH}`
   )
   url.searchParams.set('term', normalizedTerm)
+  if (options.headwords !== undefined) {
+    if (!isValidHeadwords(options.headwords)) throw new Error('Invalid entry headwords')
+    for (const headword of options.headwords) url.searchParams.append('headword', headword)
+  }
   if (options.preview) url.searchParams.set('preview', '1')
   if (options.anchor) url.hash = options.anchor
   return url.href
@@ -96,9 +102,11 @@ export function parseDictionaryEntryUrl(value: string): DictionaryEntryLocation 
 
   const dictionaryId = parseDictionaryHostname(url.hostname)
   const terms = url.searchParams.getAll('term')
+  const headwords = url.searchParams.getAll('headword')
   if (
     dictionaryId === null ||
     terms.length !== 1 ||
+    !isValidHeadwords(headwords) ||
     (url.searchParams.has('preview') &&
       (url.searchParams.getAll('preview').length !== 1 || url.searchParams.get('preview') !== '1'))
   ) {
@@ -106,7 +114,16 @@ export function parseDictionaryEntryUrl(value: string): DictionaryEntryLocation 
   }
 
   const term = terms[0]?.trim() ?? ''
-  return term && term.length <= 200 ? { dictionaryId, term } : null
+  if (!term || term.length > 200) return null
+  return headwords.length ? { dictionaryId, term, headwords } : { dictionaryId, term }
+}
+
+function isValidHeadwords(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_HUNSPELL_FORMS + 1 &&
+    value.every((word: unknown) => typeof word === 'string' && word.trim() && word.length <= 200)
+  )
 }
 
 export function parseDictionaryAggregateUrl(value: string): DictionaryAggregateLocation | null {

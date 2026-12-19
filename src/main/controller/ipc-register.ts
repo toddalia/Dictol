@@ -1,6 +1,7 @@
 import { AppRuntime } from '../app-runtime'
 import { DictionaryController } from './dictionary'
 import { DictionaryEntryController } from './dictionary-entry'
+import { HunspellController } from './hunspell'
 import { DictionaryNoteController } from './dictionary-note'
 import { DictionaryViewController } from './dictionary-view'
 import { CustomCssEditorController } from './custom-css-editor'
@@ -37,6 +38,7 @@ export const registerIPCHandlers = (appRuntime: AppRuntime): void => {
     new OcrController(appRuntime),
     new AppController(appRuntime),
     new DictionaryEntryController(appRuntime),
+    new HunspellController(appRuntime),
     new DictionaryNoteController(appRuntime),
     new DictionaryController(appRuntime),
     new CustomCssEditorController(appRuntime),

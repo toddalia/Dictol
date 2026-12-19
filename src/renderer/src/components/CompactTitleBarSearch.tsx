@@ -3,7 +3,11 @@ import { LoaderCircle, Search } from 'lucide-react'
 import { useMatch, useNavigate, useSearchParams } from 'react-router-dom'
 import useDebounce from 'react-use/lib/useDebounce'
 
-import { useDictionarySearch, useDictionarySearchGroups } from '@/hooks/use-dictionary-entries'
+import {
+  useDictionarySearch,
+  useDictionarySearchGroups,
+  useResolveDictionarySearchSubmission
+} from '@/hooks/use-dictionary-entries'
 import { useReadyDictionaries } from '@/hooks/use-dictionaries'
 import { useDictionarySearchScope } from '@/hooks/use-dictionary-search-scope'
 import { useQueryHistory } from '@/hooks/use-query-history'
@@ -13,16 +17,11 @@ import { useAppStore } from '@/stores/app-store'
 import {
   SEARCH_POPOVER_MAX_VISIBLE_ROWS,
   SEARCH_POPOVER_ROW_HEIGHT,
-  SEARCH_POPOVER_SUGGESTION_LIMIT
+  SEARCH_POPOVER_SUGGESTION_LIMIT,
+  type SearchPopoverItem
 } from '../../../shared/search-popover'
 import { MAIN_WINDOW_TITLEBAR_CONTROL_HEIGHT } from '../../../shared/window-chrome'
 import { DICTIONARY_SEARCH_ERROR_MESSAGE } from '../../../shared/dictionary-search-error'
-
-type Suggestion = {
-  word: string
-  description: string
-  recent: boolean
-}
 
 const POPOVER_HORIZONTAL_GUTTER = 12
 const POPOVER_BOTTOM_GUTTER = 8
@@ -40,6 +39,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
   const setQuery = useAppStore((state) => state.setSearchQuery)
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverOpenRef = useRef(false)
+  const submissionVersion = useRef(0)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [popoverVisible, setPopoverVisible] = useState(false)
   const [debouncedQuery, setDebouncedQuery] = useState(query)
@@ -68,9 +68,16 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     [groups]
   )
   const { scopeId: activeScopeId, selectedScope } = useDictionarySearchScope(scopes)
+  useLayoutEffect(() => {
+    return () => {
+      submissionVersion.current += 1
+    }
+  }, [activeScopeId])
+  const resolveSubmission = useResolveDictionarySearchSubmission()
   const {
     data: results = [],
     isFetching,
+    isPlaceholderData,
     isError: isSearchError
   } = useDictionarySearch(
     searchDisabled || !popoverOpen ? '' : debouncedQuery,
@@ -81,15 +88,15 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
   const normalizedQuery = query.trim()
   const searchPending =
     normalizedQuery.length > 0 &&
-    (debouncedQuery.toLowerCase() !== normalizedQuery.toLowerCase() || isFetching)
+    (debouncedQuery !== normalizedQuery || isPlaceholderData || isFetching)
 
   useDebounce(() => setDelayedLoadingQuery(searchPending ? normalizedQuery : null), 200, [
     normalizedQuery,
     searchPending
   ])
 
-  const suggestions = useMemo<Suggestion[]>(() => {
-    if (!query) {
+  const suggestions = useMemo<SearchPopoverItem[]>(() => {
+    if (!normalizedQuery) {
       return history.slice(0, SEARCH_POPOVER_SUGGESTION_LIMIT).map((item) => ({
         word: item.term,
         description: '最近查询',
@@ -97,19 +104,23 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
       }))
     }
     if (isSearchError) return []
+    if (!results.length && !searchPending) {
+      return [{ word: normalizedQuery, description: '查询原词及词形', recent: false }]
+    }
     return results.slice(0, SEARCH_POPOVER_SUGGESTION_LIMIT).map((result) => ({
       word: result.word,
+      isBaseForm: result.isBaseForm,
       description: '词典',
       recent: false
     }))
-  }, [history, isSearchError, query, results])
+  }, [history, isSearchError, normalizedQuery, results, searchPending])
 
-  const showDelayedLoading =
+  const showLoading =
     searchPending && suggestions.length === 0 && delayedLoadingQuery === normalizedQuery
   const popoverStatus: 'loading' | 'empty' | 'error' | undefined = normalizedQuery
-    ? isSearchError
+    ? isSearchError && !searchPending
       ? 'error'
-      : showDelayedLoading
+      : showLoading
         ? 'loading'
         : !searchPending && suggestions.length === 0
           ? 'empty'
@@ -117,6 +128,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     : undefined
 
   const hidePopover = useCallback((): void => {
+    submissionVersion.current += 1
     popoverOpenRef.current = false
     setPopoverOpen(false)
     window.dictol.searchPopover.hide()
@@ -149,56 +161,55 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     [hidePopover, navigate, searchParams, setQuery]
   )
 
-  const openFirstResult = useCallback(
+  const submitSearch = useCallback(
     async (submittedQuery: string): Promise<void> => {
+      const version = ++submissionVersion.current
       const normalizedSubmittedQuery = submittedQuery.trim()
       if (!normalizedSubmittedQuery) {
         const firstHistoryItem = suggestions[0]
-        if (firstHistoryItem) openWord(firstHistoryItem.word)
+        if (firstHistoryItem?.recent) openWord(firstHistoryItem.word)
         return
       }
 
-      const currentSuggestion = suggestions[0]
+      const firstCandidate =
+        !searchPending && normalizedQuery === normalizedSubmittedQuery
+          ? suggestions[0]?.word
+          : undefined
+      const word = await resolveSubmission(normalizedSubmittedQuery, activeScopeId, firstCandidate)
       if (
-        currentSuggestion &&
-        !isFetching &&
-        normalizedSubmittedQuery.toLowerCase() === debouncedQuery.toLowerCase()
-      ) {
-        openWord(currentSuggestion.word)
-        return
-      }
-
-      const first = await window.dictol.entries
-        .search(normalizedSubmittedQuery, 1, activeScopeId)
-        .then((items) => items[0])
-      if (
+        version === submissionVersion.current &&
         popoverOpenRef.current &&
         useAppStore.getState().searchQuery.trim() === normalizedSubmittedQuery
       ) {
-        openWord(first?.word ?? normalizedSubmittedQuery)
+        openWord(word)
       }
     },
-    [activeScopeId, debouncedQuery, isFetching, openWord, suggestions]
+    [activeScopeId, normalizedQuery, openWord, resolveSubmission, searchPending, suggestions]
   )
 
   useEffect(() => window.dictol.searchPopover.onSelect(openWord), [openWord])
   useEffect(
-    () => window.dictol.searchPopover.onQueryChange((nextQuery) => setQuery(nextQuery)),
+    () =>
+      window.dictol.searchPopover.onQueryChange((nextQuery) => {
+        submissionVersion.current += 1
+        setQuery(nextQuery)
+      }),
     [setQuery]
   )
   useEffect(
     () =>
       window.dictol.searchPopover.onSubmit((submittedQuery) => {
-        void openFirstResult(submittedQuery).catch((error: unknown) => {
-          console.error('Failed to open the first compact search result', error)
+        void submitSearch(submittedQuery).catch((error: unknown) => {
+          console.error('Failed to open the compact dictionary search result', error)
         })
       }),
-    [openFirstResult]
+    [submitSearch]
   )
   useEffect(() => window.dictol.searchPopover.onScopeMenuOpen(setScopeMenuOpen), [])
   useEffect(
     () =>
       window.dictol.searchPopover.onDismiss(() => {
+        submissionVersion.current += 1
         popoverOpenRef.current = false
         setPopoverVisible(false)
         setPopoverOpen(false)
@@ -256,12 +267,22 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
       query,
       suggestions,
       suggestions.length > 0 ? 0 : -1,
+      searchPending,
       popoverStatus,
       isSearchError ? DICTIONARY_SEARCH_ERROR_MESSAGE : undefined,
       scopes,
       activeScopeId
     )
-  }, [activeScopeId, isSearchError, popoverStatus, query, scopeMenuOpen, scopes, suggestions])
+  }, [
+    activeScopeId,
+    isSearchError,
+    popoverStatus,
+    query,
+    scopeMenuOpen,
+    scopes,
+    searchPending,
+    suggestions
+  ])
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current

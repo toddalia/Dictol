@@ -159,6 +159,7 @@ function pruneAndVerifyNativeModules(appPath, arch) {
       'accessibility.node'
     ),
     join(unpacked, '@dictol', 'ocr-native', 'prebuilds', `darwin-${arch}`, 'ocr.node'),
+    join(unpacked, '@dictol', 'hunspell-native', 'prebuilds', `darwin-${arch}`, 'hunspell.node'),
     join(unpacked, 'better-sqlite3', 'prebuilds', `darwin-${arch}.node`),
     join(unpacked, 'selection-hook', 'prebuilds', `darwin-${arch}`, 'selection-hook.node'),
     join(
@@ -191,6 +192,14 @@ function pruneAndVerifyNativeModules(appPath, arch) {
       'accessibility.node'
     ),
     join(unpacked, '@dictol', 'ocr-native', 'prebuilds', `darwin-${otherArch}`, 'ocr.node'),
+    join(
+      unpacked,
+      '@dictol',
+      'hunspell-native',
+      'prebuilds',
+      `darwin-${otherArch}`,
+      'hunspell.node'
+    ),
     join(unpacked, 'better-sqlite3', 'prebuilds', `darwin-${otherArch}.node`),
     join(unpacked, 'selection-hook', 'prebuilds', `darwin-${otherArch}`, 'selection-hook.node')
   ]
@@ -292,6 +301,7 @@ function verifyWindowsNativeModules(appOutDir, arch) {
       'accessibility.node'
     ),
     join(unpacked, '@dictol', 'ocr-native', 'prebuilds', 'win32-x64', 'ocr.node'),
+    join(unpacked, '@dictol', 'hunspell-native', 'prebuilds', 'win32-x64', 'hunspell.node'),
     join(unpacked, 'adblock-rs', 'js', 'index.node'),
     join(unpacked, 'better-sqlite3', 'prebuilds', 'win32-x64.node'),
     join(unpacked, 'selection-hook', 'prebuilds', 'win32-x64', 'selection-hook.node'),
@@ -302,6 +312,7 @@ function verifyWindowsNativeModules(appOutDir, arch) {
     join(unpacked, '@dictol', 'mdict-native'),
     join(unpacked, '@dictol', 'accessibility-native'),
     join(unpacked, '@dictol', 'ocr-native'),
+    join(unpacked, '@dictol', 'hunspell-native'),
     join(unpacked, 'adblock-rs'),
     join(unpacked, 'better-sqlite3'),
     join(unpacked, 'selection-hook'),

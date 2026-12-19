@@ -112,30 +112,6 @@ export function useCreateDictionaryNote(
   })
 }
 
-export function useDeleteNoteForTerm(term: string): UseMutationResult<void, Error, string> {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (noteId) => window.dictol.dictionaryNotes.delete(noteId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: dictionaryNotesQueryKey(term) })
-      await queryClient.invalidateQueries({ queryKey: dictionaryNoteCountQueryKey(term) })
-    }
-  })
-}
-
-export function useUpdateNoteContentForTerm(
-  term: string
-): UseMutationResult<void, Error, { noteId: string; content: DictionaryNoteContent }> {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ noteId, content }) =>
-      window.dictol.dictionaryNotes.updateContent(noteId, content),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: dictionaryNotesQueryKey(term) })
-    }
-  })
-}
-
 export function useDeleteNote(): UseMutationResult<void, Error, string> {
   const queryClient = useQueryClient()
   return useMutation({

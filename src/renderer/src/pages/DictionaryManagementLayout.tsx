@@ -3,7 +3,8 @@ import { cn } from '@/lib/utils'
 
 const dictionarySections = [
   { label: '本地词典', to: '/dictionaries/local' },
-  { label: '在线词典', to: '/dictionaries/online' }
+  { label: '在线词典', to: '/dictionaries/online' },
+  { label: 'Hunspell 词形还原', to: '/dictionaries/hunspell' }
 ]
 
 export function DictionaryManagementLayout(): React.JSX.Element {
@@ -12,7 +13,7 @@ export function DictionaryManagementLayout(): React.JSX.Element {
       <p className="mb-2 text-sm font-medium text-primary">词典库</p>
       <h1 className="text-xl font-semibold tracking-tight">管理你的词典</h1>
 
-      <nav aria-label="词典类型" className="mt-6 flex w-fit items-center gap-1">
+      <nav aria-label="词典库导航" className="mt-6 flex w-fit flex-wrap items-center gap-1">
         {dictionarySections.map((section) => (
           <NavLink
             className={({ isActive }) =>

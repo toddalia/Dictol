@@ -39,7 +39,7 @@ export function DictionaryNotesSidebar({
         ) : notes.data?.length ? (
           <div className="divide-y divide-border">
             {notes.data.map((note) => (
-              <DictionaryNoteItem key={note.id} note={note} term={tab.term} />
+              <DictionaryNoteItem key={note.id} note={note} />
             ))}
           </div>
         ) : (

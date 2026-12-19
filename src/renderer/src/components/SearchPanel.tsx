@@ -12,7 +12,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 
-import { useDictionarySearch, useDictionarySearchGroups } from '@/hooks/use-dictionary-entries'
+import {
+  useDictionarySearch,
+  useDictionarySearchGroups,
+  useResolveDictionarySearchSubmission
+} from '@/hooks/use-dictionary-entries'
 import { useDictionarySearchScope } from '@/hooks/use-dictionary-search-scope'
 import { useOnlineDictionaries } from '@/hooks/use-online-dictionaries'
 import { useQueryHistory } from '@/hooks/use-query-history'
@@ -60,12 +64,21 @@ export const SearchPanel = (): React.JSX.Element => {
     selectScope
   } = useDictionarySearchScope(searchScopes, 'search-panel')
   const {
-    data: results = [],
+    data: candidates,
     isFetching,
+    isPlaceholderData,
     isError: isSearchError
   } = useDictionarySearch(displayInCompactMode ? '' : debouncedQuery, 50, groupId)
   const { data: onlineDictionaries = [] } = useOnlineDictionaries()
   const { data: history = [] } = useQueryHistory()
+  const resolveSubmission = useResolveDictionarySearchSubmission()
+  const submissionVersion = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      submissionVersion.current += 1
+    },
+    [groupId, searchQuery, displayInCompactMode]
+  )
 
   const createSearchResultPath = useCallback(
     (word: string): string => {
@@ -90,12 +103,16 @@ export const SearchPanel = (): React.JSX.Element => {
   )
 
   const normalizedQuery = searchQuery.trim()
+  const results = useMemo(() => candidates ?? [], [candidates])
+  const pending = debouncedQuery !== normalizedQuery || isPlaceholderData || isFetching
   const hasQuery = normalizedQuery.length > 0
   const recentHistory = history.slice(0, 50)
   const candidateCount = hasQuery ? results.length : recentHistory.length
-  const selectionKey = `${hasQuery ? 'results' : 'history'}:${normalizedQuery}:${debouncedQuery}:${candidateCount}`
+  const selectionKey = `${groupId}:${hasQuery ? 'results' : 'history'}:${normalizedQuery}:${hasQuery && pending}:${candidateCount}`
   const [selectionState, setSelectionState] = useState({ key: '', index: -1 })
-  const selectedCandidateIndex = selectionState.key === selectionKey ? selectionState.index : -1
+  const explicitIndex = selectionState.key === selectionKey ? selectionState.index : -1
+  const defaultIndex = candidateCount > 0 ? 0 : -1
+  const selectedCandidateIndex = explicitIndex >= 0 ? explicitIndex : defaultIndex
   const resultItemRefs = useRef<Array<HTMLLIElement | null>>([])
 
   useLayoutEffect(() => {
@@ -105,16 +122,16 @@ export const SearchPanel = (): React.JSX.Element => {
       block: 'nearest',
       inline: 'nearest'
     })
-  }, [hasQuery, selectedCandidateIndex])
+  }, [hasQuery, selectedCandidateIndex, selectionKey])
 
   const updateSelectedCandidateIndex = useCallback(
     (update: (current: number) => number): void => {
       setSelectionState((currentState) => {
-        const currentIndex = currentState.key === selectionKey ? currentState.index : -1
+        const currentIndex = currentState.key === selectionKey ? currentState.index : defaultIndex
         return { key: selectionKey, index: update(currentIndex) }
       })
     },
-    [selectionKey]
+    [defaultIndex, selectionKey]
   )
 
   const setSelectedCandidateIndex = useCallback(
@@ -124,27 +141,8 @@ export const SearchPanel = (): React.JSX.Element => {
     [updateSelectedCandidateIndex]
   )
 
-  const openFirstResult = useCallback(async (): Promise<void> => {
-    if (!normalizedQuery) return
-    const first =
-      debouncedQuery.toLowerCase() === normalizedQuery.toLowerCase() && !isFetching
-        ? results[0]
-        : undefined
-    const currentFirst =
-      first ??
-      (await window.dictol.entries.search(normalizedQuery, 1, groupId).then((items) => items[0]))
-    await navigate(createSearchResultPath(currentFirst?.word ?? normalizedQuery))
-  }, [
-    createSearchResultPath,
-    debouncedQuery,
-    groupId,
-    isFetching,
-    navigate,
-    normalizedQuery,
-    results
-  ])
-
-  const openSelectedCandidate = useCallback(async (): Promise<void> => {
+  const submitSearch = useCallback(async (): Promise<void> => {
+    const version = ++submissionVersion.current
     if (!hasQuery) {
       const historyItem = recentHistory[selectedCandidateIndex]
       if (!historyItem) return
@@ -153,26 +151,33 @@ export const SearchPanel = (): React.JSX.Element => {
       return
     }
 
-    const selectedResult = results[selectedCandidateIndex]
-    if (
-      selectedResult &&
-      !isFetching &&
-      debouncedQuery.toLowerCase() === normalizedQuery.toLowerCase()
-    ) {
+    const selectedResult = results[explicitIndex]
+    if (selectedResult) {
       await navigate(createSearchResultPath(selectedResult.word))
       return
     }
 
-    await openFirstResult()
+    const word = await resolveSubmission(
+      normalizedQuery,
+      groupId,
+      pending ? undefined : results[0]?.word
+    )
+    if (
+      version !== submissionVersion.current ||
+      useAppStore.getState().searchQuery.trim() !== normalizedQuery
+    )
+      return
+    await navigate(createSearchResultPath(word))
   }, [
     createSearchResultPath,
-    debouncedQuery,
+    explicitIndex,
+    groupId,
     hasQuery,
-    isFetching,
+    pending,
     navigate,
     normalizedQuery,
-    openFirstResult,
     recentHistory,
+    resolveSubmission,
     results,
     selectedCandidateIndex,
     setSearchQuery
@@ -196,23 +201,20 @@ export const SearchPanel = (): React.JSX.Element => {
             className="h-9 border-[var(--border-strong)] bg-card px-7 pr-14 shadow-none"
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 if (candidateCount === 0) return
                 event.preventDefault()
                 const direction = event.key === 'ArrowDown' ? 1 : -1
-                updateSelectedCandidateIndex((current) =>
-                  current < 0
-                    ? direction === 1
-                      ? 0
-                      : candidateCount - 1
-                    : (current + direction + candidateCount) % candidateCount
+                updateSelectedCandidateIndex(
+                  (current) => (current + direction + candidateCount) % candidateCount
                 )
                 return
               }
               if (event.key === 'Enter') {
                 event.preventDefault()
-                void openSelectedCandidate().catch((error: unknown) => {
-                  console.error('Failed to open the selected dictionary result', error)
+                void submitSearch().catch((error: unknown) => {
+                  console.error('Failed to open the dictionary search result', error)
                 })
               }
             }}
@@ -272,13 +274,21 @@ export const SearchPanel = (): React.JSX.Element => {
             onPointerMove={setSelectedCandidateIndex}
             selectedIndex={selectedCandidateIndex}
           />
-        ) : isSearchError ? (
+        ) : isSearchError && !pending ? (
           <p className="px-3 py-8 text-center text-sm text-destructive" role="alert">
             {DICTIONARY_SEARCH_ERROR_MESSAGE}
           </p>
-        ) : !hasCandidates && !isFetching ? (
-          onlineDictionaries.length > 0 ? (
-            <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
+        ) : !hasCandidates && !pending ? (
+          <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
+            <Button
+              className="mb-2 w-full justify-start"
+              variant="ghost"
+              onClick={() => void submitSearch()}
+            >
+              <Search />
+              <span className="truncate">查询「{normalizedQuery}」及词形</span>
+            </Button>
+            {onlineDictionaries.length > 0 && (
               <section aria-labelledby="online-dictionary-searches">
                 <h2
                   className="px-3 pb-1 text-xs font-medium text-muted-foreground"
@@ -318,12 +328,8 @@ export const SearchPanel = (): React.JSX.Element => {
                   ))}
                 </ul>
               </section>
-            </ScrollArea>
-          ) : (
-            <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              没有找到匹配的词条
-            </p>
-          )
+            )}
+          </ScrollArea>
         ) : (
           <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:!block">
             <ul className="space-y-1">
@@ -335,23 +341,22 @@ export const SearchPanel = (): React.JSX.Element => {
                   }}
                 >
                   <NavLink className="block" to={createSearchResultPath(result.word)}>
-                    {({ isActive }) => (
-                      <Button
-                        className={`h-auto w-full justify-start px-3 py-2 text-left ${
-                          selectedCandidateIndex === index
-                            ? 'bg-primary/10 font-medium text-primary ring-1 ring-inset ring-primary/20'
-                            : selectedCandidateIndex < 0 && isActive
-                              ? 'bg-primary/12 font-medium text-primary ring-1 ring-inset ring-primary/20'
-                              : 'text-foreground'
-                        }`}
-                        onPointerMove={() => setSelectedCandidateIndex(index)}
-                        variant="ghost"
-                      >
-                        <span className="flex min-w-0 flex-col items-start gap-0.5">
-                          <span className="truncate">{result.word}</span>
-                        </span>
-                      </Button>
-                    )}
+                    <Button
+                      className={`h-auto w-full justify-start px-3 py-2 text-left ${
+                        selectedCandidateIndex === index
+                          ? 'bg-primary/10 font-medium text-primary ring-1 ring-inset ring-primary/20'
+                          : 'text-foreground'
+                      }`}
+                      onPointerMove={() => setSelectedCandidateIndex(index)}
+                      variant="ghost"
+                    >
+                      <span className="min-w-0 truncate" title={result.word}>
+                        {result.word}
+                      </span>
+                      {result.isBaseForm && (
+                        <span className="shrink-0 text-xs text-primary">原形</span>
+                      )}
+                    </Button>
                   </NavLink>
                 </li>
               ))}

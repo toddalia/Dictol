@@ -92,8 +92,16 @@ export type DictionaryDidxMatch = DidxMatch & {
   dictionaryId: number
 }
 
+// Exact queries may rank the spelling typed by the user first. The smallest
+// ordinal is stable for the whole set, even when its first spelling changes.
+export function exactMatchOrdinal(matches: readonly DidxMatch[]): bigint {
+  return matches.reduce((first, match) => (match.keyOrdinal < first.keyOrdinal ? match : first))
+    .keyOrdinal
+}
+
 export type DidxCandidate = DictionaryDidxMatch & {
   dictionaryIds: number[]
+  isBaseForm?: boolean
 }
 
 const DEFAULT_LIMIT = 50
@@ -121,17 +129,23 @@ export class DidxQueryService {
   async candidate(
     query: string,
     limit = DEFAULT_LIMIT,
-    options?: DidxQueryOptions
+    options?: DidxQueryOptions,
+    baseForms?: Promise<DictionaryDidxMatch[][]>
   ): Promise<DidxCandidate[]> {
     limit = boundedLimit(limit)
     const isCancelled = createCancellationCheck(options)
     if (isCancelled()) return []
     const cancelToken = options?.cancelToken
     const wildcard = isSupportedWildcardPattern(query)
-    const matches = wildcard
-      ? await this.queryEach((index) => index.wildcard(query, limit, cancelToken), isCancelled)
-      : await this.normalCandidates(query, limit, cancelToken, isCancelled)
+    const ordinary = wildcard
+      ? this.queryEach((index) => index.wildcard(query, limit, cancelToken), isCancelled)
+      : this.normalCandidates(query, limit, cancelToken, isCancelled)
+    const [matches, forms] = await Promise.all([ordinary, baseForms])
     if (isCancelled()) return []
+    if (forms?.length) {
+      const candidates = this.mergeCandidates(matches, matches.length, query)
+      return rankWithBaseForms(query, candidates, forms).slice(0, limit)
+    }
     let candidates = this.mergeCandidates(matches, limit, query)
     if (!wildcard && candidates.length === 0) {
       if (isCancelled()) return []
@@ -223,6 +237,37 @@ export class DidxQueryService {
     if (isCancelled()) return []
     return groups.flat()
   }
+}
+
+function rankWithBaseForms(
+  query: string,
+  candidates: DidxCandidate[],
+  forms: DictionaryDidxMatch[][]
+): DidxCandidate[] {
+  const original: DidxCandidate[] = []
+  const phrases: DidxCandidate[] = []
+  const prefixes: DidxCandidate[] = []
+  const loose: DidxCandidate[] = []
+  const input = query.normalize('NFC').toLowerCase()
+  for (const candidate of candidates) {
+    const key = candidate.keyText.normalize('NFC').toLowerCase()
+    if (candidate.matchKind === 'exact' || candidate.matchKind === 'case-insensitive')
+      original.push(candidate)
+    else if (key.startsWith(input + ' ')) phrases.push(candidate)
+    else if (candidate.matchKind === 'prefix') prefixes.push(candidate)
+    else loose.push(candidate)
+  }
+  const related = forms.map((matches) => ({
+    ...matches[0],
+    isBaseForm: true,
+    dictionaryIds: [...new Set(matches.map((match) => match.dictionaryId))]
+  }))
+  const ranked = new Map<string, DidxCandidate>()
+  for (const candidate of [...original, ...related, ...phrases, ...prefixes, ...loose]) {
+    const key = candidate.keyText.normalize('NFC').toLowerCase()
+    if (!ranked.has(key)) ranked.set(key, candidate)
+  }
+  return [...ranked.values()]
 }
 
 function createCancellationCheck(options?: DidxQueryOptions): () => boolean {

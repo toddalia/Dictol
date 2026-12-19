@@ -1,3 +1,4 @@
+import type { SearchPopoverItem } from '../shared/search-popover'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AppMenuAction } from '../shared/app-menu'
 import type { OcrConfig } from '../shared/ocr-settings'
@@ -20,6 +21,7 @@ import type {
   DictionaryImportRequest
 } from '../shared/dictionary-import'
 import type { DictionaryInfo } from '../shared/dictionary-info'
+import type { HunspellSourceSetting } from '../shared/hunspell'
 import type { MainWindowSearchRequest } from '../shared/search-request'
 import type { ToastPayload } from '../shared/notification'
 import type { DictionaryLayout } from '../shared/dictionary-layout'
@@ -112,6 +114,7 @@ type DictionaryMatch = {
   dictionaryId: string
   dictionaryName: string
   dictionaryIconUrl: string | null
+  headwords?: string[]
 }
 
 type DictionaryEntryGroup = {
@@ -124,6 +127,7 @@ type DictionarySearchResult = {
   word: string
   normalizedWord: string
   dictionaryIds: string[]
+  isBaseForm?: boolean
 }
 
 type DictionarySearchGroup = {
@@ -222,12 +226,6 @@ type OpenInputMonitoringSettingsResult = {
   error?: string
 }
 
-type SearchPopoverItem = {
-  word: string
-  description: string
-  recent: boolean
-}
-
 type AiStreamEventPayload = AiStreamEvent & { requestId: string }
 
 type WordCaptureSubscriber = (event: WordCaptureEvent) => void
@@ -324,6 +322,13 @@ const api = Object.freeze({
     remove: (id: string): Promise<void> => ipcRenderer.invoke('online-dictionaries:remove', id),
     reorder: (ids: string[]): Promise<void> =>
       ipcRenderer.invoke('online-dictionaries:reorder', ids)
+  }),
+  hunspell: Object.freeze({
+    list: (): Promise<HunspellSourceSetting[]> => ipcRenderer.invoke('hunspell:list'),
+    import: (): Promise<HunspellSourceSetting | null> => ipcRenderer.invoke('hunspell:import'),
+    setEnabled: (path: string, enabled: boolean): Promise<void> =>
+      ipcRenderer.invoke('hunspell:set-enabled', path, enabled),
+    remove: (path: string): Promise<void> => ipcRenderer.invoke('hunspell:remove', path)
   }),
   entries: Object.freeze({
     search: (
@@ -646,6 +651,7 @@ const api = Object.freeze({
       query: string,
       items: SearchPopoverItem[],
       selectedIndex: number,
+      searchPending: boolean,
       status?: 'loading' | 'empty' | 'error',
       error?: string,
       scopes?: Array<{ id: string | null; name: string; dictionaryCount: number | null }>,
@@ -655,6 +661,7 @@ const api = Object.freeze({
         query,
         items,
         selectedIndex,
+        searchPending,
         status,
         error,
         scopes: scopes ?? [{ id: null, name: '全部', dictionaryCount: null }],
@@ -732,8 +739,12 @@ const api = Object.freeze({
     }
   }),
   dictionaryView: Object.freeze({
-    show: (target: { dictionaryId: string; term: string; anchor?: string }): Promise<void> =>
-      ipcRenderer.invoke('dictionary-view:show', target),
+    show: (target: {
+      dictionaryId: string
+      term: string
+      anchor?: string
+      headwords?: string[]
+    }): Promise<void> => ipcRenderer.invoke('dictionary-view:show', target),
     showAggregate: (target: DictionaryAggregateRequest): Promise<void> =>
       ipcRenderer.invoke('dictionary-view:show-aggregate', target),
     scrollToDictionary: (dictionaryId: string): void =>

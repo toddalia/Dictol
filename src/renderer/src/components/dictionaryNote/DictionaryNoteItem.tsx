@@ -8,23 +8,17 @@ import { RichNoteContent } from '@/components/dictionaryNote/RichNoteContent'
 import { RichNoteEditor } from '@/components/dictionaryNote/RichNoteEditor'
 import { hasNoteContent } from '@/components/rich-note-format'
 import {
-  useDeleteNoteForTerm,
-  useUpdateNoteContentForTerm,
+  useDeleteNote,
+  useUpdateNoteContent,
   type DictionaryNote
 } from '@/hooks/use-dictionary-note'
 import { formatNoteDate } from '@/lib/utils'
 
-export function DictionaryNoteItem({
-  note,
-  term
-}: {
-  note: DictionaryNote
-  term: string
-}): React.JSX.Element {
+export function DictionaryNoteItem({ note }: { note: DictionaryNote }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   const [comment, setComment] = useState({ text: note.comment ?? '', rich: note.commentRich })
-  const deleteNote = useDeleteNoteForTerm(term)
-  const updateContent = useUpdateNoteContentForTerm(term)
+  const deleteNote = useDeleteNote()
+  const updateContent = useUpdateNoteContent(() => setEditing(false))
   const emptyNote =
     !note.excerpt?.trim() &&
     note.attachments.length === 0 &&
@@ -64,16 +58,13 @@ export function DictionaryNoteItem({
                   disabled={updateContent.isPending || emptyNote}
                   onClick={() => {
                     const hasComment = hasNoteContent(comment.text, comment.rich)
-                    updateContent.mutate(
-                      {
-                        noteId: note.id,
-                        content: {
-                          comment: hasComment ? comment.text : null,
-                          commentRich: hasComment ? comment.rich : null
-                        }
-                      },
-                      { onSuccess: () => setEditing(false) }
-                    )
+                    updateContent.mutate({
+                      noteId: note.id,
+                      content: {
+                        comment: hasComment ? comment.text : null,
+                        commentRich: hasComment ? comment.rich : null
+                      }
+                    })
                   }}
                   size="xs"
                   type="button"

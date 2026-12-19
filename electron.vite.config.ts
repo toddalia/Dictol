@@ -16,6 +16,7 @@ export default defineConfig({
         input: {
           index: resolve('src/main/index.ts'),
           'dictionary-import-worker': resolve('src/main/dictionary-import-worker.ts'),
+          'hunspell-worker': resolve('src/main/hunspell-worker.ts'),
           'wordbook-export-worker': resolve('src/main/wordbook-export-worker.ts'),
           'web-server-worker': resolve('src/main/web-server-worker.ts')
         }

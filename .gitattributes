@@ -1,0 +1,5 @@
+# Preserve whitespace in verbatim upstream license texts.
+docs/licenses/goldendict-ng/LICENSE.txt -whitespace
+native/hunspell/licenses/COPYING.MPL -whitespace
+native/hunspell/licenses/license.hunspell -whitespace
+native/hunspell/licenses/license.myspell -whitespace

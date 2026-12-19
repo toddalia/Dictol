@@ -17,12 +17,18 @@ import {
   downloadContextImage,
   readDictionaryContextImage
 } from '../lib/dictionary-context-image'
+import {
+  dictionaryNoteTerms,
+  matchDictionaryNoteHeadword,
+  readDictionaryNoteLocation
+} from '../lib/dictionary-note-source'
 import { createDictionaryNoteWithImages } from '../service/dictionary-note-image'
 import type { DictionaryNoteCreationResultEvent } from '../../shared/dictionary-note'
 import {
   createDictionaryEntryUrl,
   parseDictionaryEntryNavigation,
-  parseDictionaryEntryUrl
+  parseDictionaryEntryUrl,
+  type DictionaryEntryLocation
 } from '../dictionary-entry-url'
 import { resolveEntryLinkWithAnchor } from '../resolve-entry-link'
 import { resolveRendererUrl } from '../output-path'
@@ -43,6 +49,10 @@ const EXPLANATION_MOVE_FRAME = 16
 
 type ExplanationSize = { width: number; height: number }
 type PendingExplanationLoading = { requestId: number; resolve: () => void }
+type ExplanationNoteContext = DictionaryEntryLocation & {
+  url: string
+  view: WebContentsViewManager
+}
 
 export class SelectionExplanationAction {
   private anchor: SelectionAnchor | undefined
@@ -478,7 +488,7 @@ export class SelectionExplanationAction {
     await clipboard.writeText(text)
   }
 
-  private getCurrentNoteContext(): { term: string; dictionaryId: number; url: string } | null {
+  private getCurrentNoteContext(): ExplanationNoteContext | null {
     const payload = this.explanationPayload
     const view = this.runtime.windowManager.selectionExplanationView
     if (
@@ -500,20 +510,33 @@ export class SelectionExplanationAction {
     ) {
       return null
     }
-    return { term: entry.term, dictionaryId: entry.dictionaryId, url }
+    return { ...entry, url, view }
+  }
+
+  private async resolveNoteSourceTerm(
+    { term, headwords, view, url }: ExplanationNoteContext,
+    point?: Point
+  ): Promise<string | undefined> {
+    if (!headwords) return term
+    const { headword } = await readDictionaryNoteLocation(view.webContents, point)
+    if (view.isDestroyed || !view.isVisible || view.getURL() !== url) return undefined
+    return matchDictionaryNoteHeadword(headword, headwords) ?? term
   }
 
   async createTextNote(excerpt: string): Promise<void> {
     const context = this.getCurrentNoteContext()
     if (!context) return
     try {
+      const sourceTerm = await this.resolveNoteSourceTerm(context)
+      if (!sourceTerm) return
+      const relatedTerms = dictionaryNoteTerms(context.term, sourceTerm)
       await this.db.createDictionaryNote({
-        relatedTerms: [context.term],
+        relatedTerms,
         sourceDictionaryId: String(context.dictionaryId),
-        sourceEntryTerm: context.term,
+        sourceEntryTerm: sourceTerm,
         excerpt
       })
-      this.notifyNoteCreated([context.term])
+      this.notifyNoteCreated(relatedTerms)
       this.showEntryToast(context.url, '摘抄已保存')
     } catch (error) {
       console.error('Failed to create a selection explanation text note', error)
@@ -528,16 +551,19 @@ export class SelectionExplanationAction {
     const context = this.getCurrentNoteContext()
     if (!context) return
     try {
+      const sourceTerm = await this.resolveNoteSourceTerm(context, params)
+      if (!sourceTerm) return
       const image = await readDictionaryContextImage(view.webContents, params)
       const png = image && (await convertDictionaryContextImageToPng(image))
       if (!png) throw new Error('无法读取词典图片')
+      const relatedTerms = dictionaryNoteTerms(context.term, sourceTerm)
       await createDictionaryNoteWithImages(this.db, {
-        relatedTerms: [context.term],
+        relatedTerms,
         sourceDictionaryId: String(context.dictionaryId),
-        sourceEntryTerm: context.term,
+        sourceEntryTerm: sourceTerm,
         imageBytes: [new Uint8Array(png)]
       })
-      this.notifyNoteCreated([context.term])
+      this.notifyNoteCreated(relatedTerms)
       this.showEntryToast(context.url, '摘抄已保存')
     } catch (error) {
       console.error('Failed to create a selection explanation image note', error)
@@ -863,8 +889,7 @@ export class SelectionExplanationAction {
       })
       if (version !== this.lookupVersion) return
       await this.loadExplanationEntry(
-        firstMatch.dictionaryId,
-        firstMatch.dictionaryName,
+        firstMatch,
         normalizedWord,
         version,
         dictionaries,
@@ -1094,14 +1119,7 @@ export class SelectionExplanationAction {
 
     try {
       if (version !== this.lookupVersion) return
-      await this.loadExplanationEntry(
-        match.dictionaryId,
-        match.dictionaryName,
-        word,
-        version,
-        dictionaries,
-        false
-      )
+      await this.loadExplanationEntry(match, word, version, dictionaries, false)
     } catch (error) {
       if (version !== this.lookupVersion || isNavigationAborted(error)) return
       console.error('Failed to switch selection explanation dictionary', {
@@ -1138,8 +1156,7 @@ export class SelectionExplanationAction {
   }
 
   private async loadExplanationEntry(
-    dictionaryId: string,
-    dictionaryName: string,
+    { dictionaryId, dictionaryName, headwords }: DictionaryMatch,
     word: string,
     version: number,
     dictionaries: SelectionExplanationDictionary[],
@@ -1147,7 +1164,7 @@ export class SelectionExplanationAction {
     anchor?: string
   ): Promise<void> {
     const view = this.explanationView
-    const url = createDictionaryEntryUrl(dictionaryId, word, { anchor })
+    const url = createDictionaryEntryUrl(dictionaryId, word, { anchor, headwords })
     let shown = false
     const showLoadedEntry = (): void => {
       if (shown || version !== this.lookupVersion || view.webContents.getURL() !== url) return
