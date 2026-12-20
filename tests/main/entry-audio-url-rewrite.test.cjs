@@ -127,7 +127,11 @@ test('single entries rewrite and inject resources in one parse and serialize pas
 test('desktop document assembly leaves aggregate links scoped to their dictionary', async () => {
   const { createEntryDocument, createConcatenatedEntryDocument } = await loadModules()
   const aggregate = createConcatenatedEntryDocument([
-    { dictionaryId: 7, dictionaryName: 'Test', html: '<a href="entry://word">word</a>' }
+    {
+      dictionaryId: 7,
+      dictionaryName: 'Test',
+      records: [{ headword: 'word', html: '<a href="entry://word">word</a>' }]
+    }
   ])
   const output = createEntryDocument(aggregate, 'aggregate')
   assert.ok(output.includes('href="entry://dictionary-7/word"'))
@@ -141,7 +145,9 @@ test('single and aggregate entries rewrite file sources with or without slashes'
     const single = createEntryDocument(html, '7')
     assert.ok(single.includes('src="images/a.png"'), prefix)
 
-    const entries = [{ dictionaryId: 7, dictionaryName: 'Test', html }]
+    const entries = [
+      { dictionaryId: 7, dictionaryName: 'Test', records: [{ headword: 'word', html }] }
+    ]
     const desktop = createConcatenatedEntryDocument(entries, 'vertical', { target: 'electron' })
     assert.ok(desktop.includes('src="dictol-entry://dictionary-7.dictol/images/a.png"'), prefix)
 
@@ -151,7 +157,13 @@ test('single and aggregate entries rewrite file sources with or without slashes'
   const unchanged = createEntryDocument('<img src="filex:images/a.png">', '7')
   assert.ok(unchanged.includes('src="filex:images/a.png"'))
   const invalidAggregate = createConcatenatedEntryDocument(
-    [{ dictionaryId: 7, dictionaryName: 'Test', html: '<img src="file:a%5cb.png">' }],
+    [
+      {
+        dictionaryId: 7,
+        dictionaryName: 'Test',
+        records: [{ headword: 'word', html: '<img src="file:a%5cb.png">' }]
+      }
+    ],
     'vertical',
     { target: 'electron' }
   )
@@ -182,7 +194,9 @@ test('single and aggregate entries distinguish navigation, audio and ordinary li
   const html =
     '<a href="ENTRY:///word#sense">word</a><area href="entry://#sense">' +
     '<area href="snd://a#b.mp3"><a href="https://example.com/a.mp3">external</a>'
-  const entries = [{ dictionaryId: 7, dictionaryName: 'Test', html }]
+  const entries = [
+    { dictionaryId: 7, dictionaryName: 'Test', records: [{ headword: 'word', html }] }
+  ]
   const single = createEntryDocument(html, '7')
   const desktop = createConcatenatedEntryDocument(entries, 'vertical', { target: 'electron' })
   const web = createConcatenatedEntryDocument(entries, 'vertical', { target: 'web' })
@@ -224,7 +238,12 @@ test('createConcatenatedEntryDocument normalizes sound links for both targets', 
     {
       dictionaryId: 7,
       dictionaryName: 'Test',
-      html: '<a href="sound://a:b.mp3">play</a><audio src="sound://a#b.mp3"></audio>'
+      records: [
+        {
+          headword: 'word',
+          html: '<a href="sound://a:b.mp3">play</a><audio src="sound://a#b.mp3"></audio>'
+        }
+      ]
     }
   ]
 
@@ -238,7 +257,7 @@ test('createConcatenatedEntryDocument normalizes sound links for both targets', 
   assert.match(webHtml, /href="\/api\/dict\/7\/a%3Ab\.mp3"/)
   assert.match(webHtml, /src="\/api\/dict\/7\/a%23b\.mp3"/)
 
-  entries[0].html = '<a href="sound://a.mp3" data-dictol-audio="custom">play</a>'
+  entries[0].records[0].html = '<a href="sound://a.mp3" data-dictol-audio="custom">play</a>'
   const original = createConcatenatedEntryDocument(entries, 'vertical', { target: 'electron' })
   assert.match(original, /data-dictol-audio="custom"/)
 })
@@ -257,7 +276,12 @@ test('aggregate media sources retain directories and use their own dictionary', 
     {
       dictionaryId: 12,
       dictionaryName: 'Media',
-      html: '<audio><source src="snd://Hwd/bre/2/x.mp3"></audio><video src="audio://100%%20good.mp3"></video><audio src="sound://dir/../x.mp3"></audio>'
+      records: [
+        {
+          headword: 'word',
+          html: '<audio><source src="snd://Hwd/bre/2/x.mp3"></audio><video src="audio://100%%20good.mp3"></video><audio src="sound://dir/../x.mp3"></audio>'
+        }
+      ]
     }
   ]
   for (const target of ['electron', 'web']) {
@@ -285,7 +309,7 @@ test('aggregate documents wrap only explicit head and body elements', async () =
   for (const target of ['electron', 'web']) {
     const render = (html) => {
       const content = createConcatenatedEntryDocument(
-        [{ dictionaryId: 7, dictionaryName: 'Test', html }],
+        [{ dictionaryId: 7, dictionaryName: 'Test', records: [{ headword: 'word', html }] }],
         'vertical',
         { target }
       )
@@ -382,4 +406,102 @@ test('applyElementRules and ruleGroup gate transforms and support firstMatch', a
   applyElementRules(document, [linkGroup], { dictionaryId: 1, target: 'electron' })
   assert.deepEqual(log, ['first'])
   assert.match(parse5.serialize(document), /<a href="two">1<\/a><p>skip<\/p>/)
+})
+
+test('records are rewritten independently and joined only at the document boundary', async () => {
+  const { createEntryDocument, createConcatenatedEntryDocument } = await loadModules()
+  const records = [
+    { headword: 'go', html: '<html class="first"><body class="verb"><div>one' },
+    { headword: 'went', html: '<p>two</p>' },
+    {
+      headword: 'go',
+      html: '<html class="last"><body class="noun"><img src="file://pic.png">three</body></html>'
+    }
+  ]
+  const single = createEntryDocument(records, '7', '', { markHeadwords: true })
+  const ordinary = createEntryDocument(records.slice(0, 2), '7')
+  assert.match(
+    ordinary,
+    /one<\/div>.*<hr class="dictol-entry-separator" data-headword-change="">.*<p>two<\/p>/
+  )
+  const aggregate = (target) =>
+    createConcatenatedEntryDocument(
+      [
+        {
+          dictionaryId: 7,
+          dictionaryName: 'Test',
+          records,
+          markHeadwords: true,
+          customCss: '.word{color:red}'
+        }
+      ],
+      'vertical',
+      { target }
+    )
+  for (const html of [single, aggregate('electron'), aggregate('web')]) {
+    assert.deepEqual(
+      [...html.matchAll(/data-dictol-headword="([^"]+)"/g)].map((m) => m[1]),
+      ['go', 'went', 'go']
+    )
+    assert.equal(html.match(/dictol-entry-separator/g)?.length, 2)
+    assert.match(html, /first.*verb.*one<\/div>.*two.*last.*noun.*three/)
+    assert.doesNotMatch(html, /file:\/\/pic/)
+    assert.equal(html.match(/<html\b/g)?.length ?? 0, html === single ? 1 : 0)
+  }
+  assert.equal(aggregate('web').match(/data-dictionary-custom-css=/g)?.length, 1)
+})
+
+test('single marked document preserves native root attributes, scripts and body children', async () => {
+  const { createEntryDocument } = await loadModules()
+  const html = createEntryDocument(
+    [
+      {
+        headword: 'a"b',
+        html: '<html lang="en"><head><script src="dict.js"></script></head><body data-dictol-headword="wrong" class="sense"><p>one</p></body></html>'
+      }
+    ],
+    '7',
+    'body.sense > p { color: red }',
+    { markHeadwords: true }
+  )
+  assert.match(html, /<html lang="en">/)
+  assert.match(html, /<body class="sense" data-dictol-headword="a&quot;b"><p>one<\/p><\/body>/)
+  assert.match(html, /body\.sense > p/)
+  assert.equal(html.match(/src="dict.js"/g)?.length, 1)
+  assert.doesNotMatch(html, /dictol-html|dictol-body|dictol-entry-separator/)
+})
+
+test('plain fragments retain direct children and use the same scoped external stylesheet URL', async () => {
+  const { createEntryDocument, createConcatenatedEntryDocument } = await loadModules()
+  const records = ['one', 'two'].map((headword) => ({
+    headword,
+    html: '<link rel="stylesheet" href="css/main.css"><p>' + headword + '</p>'
+  }))
+  const standalone = createEntryDocument(records, '7')
+  assert.match(
+    standalone,
+    /<body class="dictol-dictionary-7 dictol-body-7"><link[^>]+><p>one<\/p><hr/
+  )
+  for (const html of [
+    standalone,
+    createEntryDocument(records, '7', '', { markHeadwords: true }),
+    createConcatenatedEntryDocument([{ dictionaryId: 7, dictionaryName: 'Seven', records }])
+  ]) {
+    assert.doesNotMatch(html, /<dictol-(html|body)/)
+    assert.equal(
+      html.match(
+        /href="dictol-entry:\/\/dictionary-7.dictol\/css\/main.css\?dictol-aggregate=1&amp;dictol-css=4"/g
+      )?.length,
+      2
+    )
+  }
+})
+
+test('invalid scoped CSS cannot leak unscoped rules to adjacent dictionaries', async (t) => {
+  const { rewriteDictionaryCss } = await loadModules()
+  t.mock.method(console, 'warn', () => undefined)
+  assert.equal(rewriteDictionaryCss('.word{color:red} .broken {', 7), '')
+  const partial = rewriteDictionaryCss('.word{color:red} .broken]{color:blue}', 7)
+  assert.match(partial, /\.dictol-dictionary-7 .word/)
+  assert.doesNotMatch(partial, /blue/)
 })

@@ -1,3 +1,4 @@
+import type { DictionaryRecord } from '@dictol/mdict-native'
 import { defaultTreeAdapter, parse, serialize, type DefaultTreeAdapterTypes } from 'parse5'
 import {
   ENTRY_AGGREGATION_LAYOUT_URL,
@@ -5,14 +6,18 @@ import {
   ENTRY_CONTEXT_MENU_URL,
   ENTRY_GLOBAL_STYLE_URL
 } from './entry-assets'
+import { rewriteEntryRecords } from './entry-record-rewriter'
+import { rewriteDictionaryCss } from './entry-css-rewriter'
 import { findChildNode } from './entry-html-rewriter'
+import { DICTIONARY_HEADWORD_ATTRIBUTE } from './lib/dictionary-note-source'
 import { rewriteSingleEntryHtml } from './single-entry-rewriter'
 
 export function createEntryDocument(
-  html: string,
+  content: string | readonly DictionaryRecord[],
   dictionaryId: string,
   customCss = '',
   options: {
+    markHeadwords?: boolean
     includeActiveDictionary?: boolean
     includeContextMenu?: boolean
     includeCustomCss?: boolean
@@ -29,12 +34,26 @@ export function createEntryDocument(
     "base-uri 'none'",
     "object-src 'none'"
   ].join('; ')
-  const document = parse(html)
-  if (dictionaryId !== 'aggregate') {
-    rewriteSingleEntryHtml(document, Number(dictionaryId))
+  let document: DefaultTreeAdapterTypes.Document
+  if (typeof content === 'string' || content.length === 1) {
+    document = parse(typeof content === 'string' ? content : content[0].html)
+    if (dictionaryId !== 'aggregate') rewriteSingleEntryHtml(document, Number(dictionaryId))
+  } else {
+    const id = Number(dictionaryId)
+    const scoped = rewriteEntryRecords(content, id, 'electron', !!options.markHeadwords)
+    document = scoped.document
+    if (options.includeCustomCss !== false && customCss) {
+      customCss = rewriteDictionaryCss(customCss, id, { inline: true })
+    }
   }
 
   const htmlElement = findChildNode(document, ['html'])!
+  if (options.markHeadwords && typeof content !== 'string' && content.length === 1) {
+    // 单条释义直接标记原始 body，避免改变词典依赖的父子关系。
+    const body = findChildNode(htmlElement, ['body'])!
+    body.attrs = body.attrs.filter(({ name }) => name !== DICTIONARY_HEADWORD_ATTRIBUTE)
+    body.attrs.push({ name: DICTIONARY_HEADWORD_ATTRIBUTE, value: content[0].headword })
+  }
   const head = findChildNode(htmlElement, ['head'])!
   const createHeadElement = (
     tagName: string,

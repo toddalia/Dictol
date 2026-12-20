@@ -20,15 +20,16 @@
   clear: both;
 }
 
-/* 多词典模式 */
-:where(#dictol-aggregate .dictol-dictionary-entry > dictol-head) {
+/* 组合释义中的文档节点 */
+:where(dictol-head) {
   display: none;
 }
 
-:where(#dictol-aggregate .dictol-dictionary-entry > dictol-body) {
+:where(dictol-html, dictol-body) {
   display: block;
 }
 
+/* 多词典模式 */
 body#dictol-aggregate {
   padding: 0px !important;
   margin: 0;

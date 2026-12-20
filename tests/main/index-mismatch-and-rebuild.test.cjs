@@ -170,9 +170,11 @@ async function loadModules() {
                       normalizationVersion: 2
                     };
                   }
-                  async readIndexRecord(locator) {
-                    const word = locator.toString('utf8');
-                    return '<p>' + word + ':' + fs.readFileSync(this.filePath, 'utf8') + '</p>';
+                  async readRecords(requests) {
+                    const content = fs.readFileSync(this.filePath, 'utf8');
+                    return requests.map(({ headword, locator }) => ({
+                      headword, html: '<p>' + locator.toString('utf8') + ':' + content + '</p>'
+                    }));
                   }
                   close() {
                     this.closed = true;
@@ -434,7 +436,8 @@ test('MdictResourceManager degrades non-fatal MDD failures while still rejecting
     })
 
     // MDX entry still renders and good MDD volume still serves resources
-    const entry = await manager.getEntryByLocators(1, 'hello', [Buffer.from('hello', 'utf8')])
+    const requests = [{ headword: 'hello', locator: Buffer.from('hello') }]
+    const [entry] = await manager.readRecords(1, requests)
     assert.match(entry.html, /hello:mdx-v1/)
     const cssLoc = await manager.findResource(1, 'style.css')
     assert.ok(cssLoc)
@@ -443,9 +446,7 @@ test('MdictResourceManager degrades non-fatal MDD failures while still rejecting
 
     // Corrupt remaining good MDD -> still degrades without breaking MDX entry
     globalThis.__indexRebuildNativeMock.corruptMddPaths.add(goodMddPath)
-    const degradedEntry = await manager.getEntryByLocators(1, 'hello', [
-      Buffer.from('hello', 'utf8')
-    ])
+    const [degradedEntry] = await manager.readRecords(1, requests)
     assert.match(degradedEntry.html, /hello:mdx-v1/)
     assert.equal(await manager.findResource(1, 'style.css'), null)
 
@@ -454,7 +455,7 @@ test('MdictResourceManager degrades non-fatal MDD failures while still rejecting
     // Modify MDX itself -> must reject with file-changed
     writeFileSync(mdxPath, 'mdx-v2-modified', 'utf8')
     await assert.rejects(
-      () => manager.getEntryByLocators(1, 'hello', [Buffer.from('hello', 'utf8')]),
+      () => manager.readRecords(1, requests),
       (error) => error instanceof MdictResourceError && error.code === 'file-changed'
     )
     manager.dispose()

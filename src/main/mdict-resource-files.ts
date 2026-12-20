@@ -2,13 +2,10 @@ import {
   MddList,
   Mdx,
   type DictionaryMetadata,
+  type DictionaryRecord,
+  type DictionaryRecordRequest,
   type MddListDictionaryEntry
 } from '@dictol/mdict-native'
-
-export type MdictRecordLocator = {
-  recordStartOffset: number
-  recordEndOffset: number
-}
 
 /** 一部词典已经打开的 MDX/MDD 原生资源。 */
 export class MdictResourceFiles {
@@ -22,12 +19,8 @@ export class MdictResourceFiles {
     return this.mdx.metadata
   }
 
-  readIndexRecord(locator: Buffer): Promise<string> {
-    return this.mdx.readIndexRecord(locator, true)
-  }
-
-  readIndexRecords(locators: readonly Buffer[]): Promise<string[]> {
-    return Promise.all(locators.map((locator) => this.readIndexRecord(locator)))
+  readRecords(requests: DictionaryRecordRequest[]): Promise<DictionaryRecord[]> {
+    return this.mdx.readRecords(requests)
   }
 
   async listEntryWords(): Promise<string[]> {

@@ -61,14 +61,13 @@ async function loadModules() {
                     if (!dict) return [];
                     const lower = query.trim().toLowerCase();
                     return dict.entries
-                      .filter((item) => item.word.toLowerCase() === lower)
                       .map((item, idx) => ({
                         keyText: item.word,
                         normalizedKey: item.word.toLowerCase(),
-                        locator: Buffer.from(item.word, 'utf8'),
+                        locator: Buffer.from(String(idx)),
                         keyOrdinal: BigInt(idx + 1),
                         matchKind: 'exact'
-                      }));
+                      })).filter((item) => item.normalizedKey === lower);
                   }
                   async loose() { return []; }
                   async prefix(query) {
@@ -117,11 +116,11 @@ async function loadModules() {
                   static open(filePath) {
                     return new Mdx(filePath);
                   }
-                  async readIndexRecord(locator) {
-                    const word = locator.toString('utf8');
+                  async readRecords(requests) {
                     const dict = getState().dictionariesByMdx.get(this.filePath);
-                    const found = dict?.entries.find((item) => item.word === word);
-                    return found ? found.html : '';
+                    return requests.map(({ headword, locator }) => ({
+                      headword, html: dict.entries[Number(locator.toString())].html
+                    }));
                   }
                   close() {
                     this.closed = true;
@@ -312,14 +311,19 @@ test('concatenated-entry web target rewrites CSS, media, sound://, file://, and 
       {
         dictionaryId: 7,
         dictionaryName: 'Oxford Test',
-        html: `
+        records: [
+          {
+            headword: 'word',
+            html: `
           <link rel="stylesheet" href="oald.css" />
           <style>body { background: url(bg.png); min-height: 100vh; }</style>
           <div style="min-height: 50dvh; padding-top: 2vh;">content</div>
           <img src="file:///pics/bird.png" />
           <a href="sound://uk/wren.mp3">UK</a>
           <a href="entry://ephemera#s1">See ephemera</a>
-        `,
+        `
+          }
+        ],
         customCss: '.hw { color: #356a4d; background: url(icon.svg); }'
       }
     ],
@@ -327,7 +331,7 @@ test('concatenated-entry web target rewrites CSS, media, sound://, file://, and 
     { target: 'web' }
   )
 
-  assert.match(html, /href="\/api\/dict\/7\/oald\.css\?dictol-aggregate=1&amp;v=3"/)
+  assert.match(html, /href="\/api\/dict\/7\/oald\.css\?dictol-aggregate=1&amp;v=4"/)
   assert.match(html, /src="\/api\/dict\/7\/pics\/bird\.png"/)
   assert.match(html, /href="\/api\/dict\/7\/uk\/wren\.mp3"/)
   assert.match(html, /data-dictol-audio="1"/)
@@ -352,7 +356,7 @@ test('concatenated-entry web target rewrites CSS, media, sound://, file://, and 
     7,
     { target: 'web' }
   )
-  assert.match(scopedExternal, /sub\.css\?dictol-aggregate=1&v=3/)
+  assert.match(scopedExternal, /sub\.css\?dictol-aggregate=1&v=4/)
   assert.match(scopedExternal, /\.dictol-body-7 \.title/)
 
   const viewportCssInput = `
@@ -425,7 +429,8 @@ test('Hono web app reads SQLite readonly, live-updates groups, enforces startup 
         {
           entries: [
             { word: 'ephemeral', html: '<p>lasting a very short time</p>' },
-            { word: 'wren', html: '<p>small brown bird</p>' }
+            { word: 'wren', html: '<p>small brown bird</p>' },
+            { word: 'ephemeral', html: '<p>lasting a very short time</p>' }
           ]
         }
       ],
@@ -611,6 +616,8 @@ test('Hono web app reads SQLite readonly, live-updates groups, enforces startup 
     const aggHtml = await aggResp.text()
     assert.match(aggHtml, /dictol-dictionary-section-1/)
     assert.match(aggHtml, /dictol-dictionary-section-2/)
+    assert.equal(aggHtml.match(/lasting a very short time/g)?.length, 2)
+    assert.equal(aggHtml.match(/dictol-entry-separator/g)?.length, 1)
     assert.match(aggHtml, /\/api\/dict\/1\/uk\/ephemeral\.mp3/)
     const assetMatch = aggHtml.match(/\/api\/assets\/web-entry\.js\?v=[a-f0-9]+/)
     assert.ok(assetMatch, 'expected versioned web-entry.js asset URL')

@@ -18,6 +18,7 @@ import {
   dictionaryIndex
 } from './db/schema'
 import { DidxQueryService, withDidxAbortSignal } from './didx-query-service'
+import { collectRecordRequests } from './dictionary-records'
 import { createWebEntryDocument } from './entry-document'
 import { bytesResponse, getMimeType, stringResponse, textResponse } from './http-resource-response'
 import { readLocalCompanion } from './local-companion'
@@ -27,8 +28,6 @@ import { ResourceCache } from './resource-cache'
 const AUTH_COOKIE_NAME = 'dictol_web_auth'
 const AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30 // 30 days
 const MDD_FILE_CACHE_THRESHOLD = 20n * 1024n
-const MAX_SENSES_PER_WORD = 10
-const ENTRY_SEPARATOR = '<hr class="dictol-entry-separator" />'
 const STATIC_RESOURCE_CACHE_CONTROL = 'public, max-age=3600'
 const CLOSE_RETRY_DELAY_MS = 25
 const CLOSE_RETRY_LIMIT = 80
@@ -546,20 +545,15 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
       scope.dictionaries.map(async (dict) => {
         try {
           const index = await acquireIndex(dict)
-          const matches = await index.exact(term)
-          if (matches.length === 0) return null
-          const sortedLocators = matches
-            .sort(sortByKeyPosition)
-            .slice(0, MAX_SENSES_PER_WORD)
-            .map((candidate) => candidate.locator)
+          const { requests } = await collectRecordRequests(index, [term])
+          if (!requests.length) return null
           const resourceFiles = await acquireResourceFiles(dict)
-          const texts = await resourceFiles.readIndexRecords(sortedLocators)
-          const html = [...new Set(texts)].join(ENTRY_SEPARATOR)
-          if (!html) return null
+          const records = await resourceFiles.readRecords(requests)
+          if (!records.some((record) => record.html)) return null
           return {
             dictionaryId: dict.dictionaryId,
             dictionaryName: dict.name,
-            html,
+            records,
             customCss: dict.customCss
           }
         } catch (error) {
@@ -867,12 +861,6 @@ function decodeSafeResourcePath(rawPath: string): string | null {
 
   const normalized = decoded.split('/').filter(Boolean).join('/')
   return normalized || null
-}
-
-function sortByKeyPosition<T extends { keyOrdinal: bigint }>(a: T, b: T): number {
-  if (a.keyOrdinal > b.keyOrdinal) return 1
-  if (a.keyOrdinal < b.keyOrdinal) return -1
-  return 0
 }
 
 function openAvailableMddList(dictionaryId: number, paths: readonly string[]): MddList | null {

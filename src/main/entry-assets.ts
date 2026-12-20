@@ -1,3 +1,4 @@
+export const ENTRY_SEPARATOR_CLASS = 'dictol-entry-separator'
 export const ENTRY_SCHEME = 'dictol-entry'
 export const DICTOL_ASSET_SCHEME = 'dictol-asset'
 export const DICTOL_NOTE_IMAGE_SCHEME = 'dictol-note'

@@ -1,11 +1,12 @@
+import type { DictionaryRecord } from '@dictol/mdict-native'
 import { app, protocol, session, type Session } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { getAppRunTime, type AppRuntime } from './app-runtime'
 import { DictionaryIndexInitializationError } from './dictionary-index-manager'
-import { exactMatchOrdinal } from './didx-query-service'
-import { ENTRY_SEPARATOR, MdictResourceError } from './mdict-resource-manager'
+import { collectRecordRequests } from './dictionary-records'
+import { MdictResourceError } from './mdict-resource-manager'
 import { readDictionaryNoteImage } from './service/dictionary-note-image'
 import type { DBService } from './db-service'
 import {
@@ -19,7 +20,6 @@ import {
   type DictionaryEntryLocation
 } from './dictionary-entry-url'
 import { createEntryDocument } from './entry-document'
-import { DICTIONARY_HEADWORD_ATTRIBUTE } from './lib/dictionary-note-source'
 import {
   DICTIONARY_SESSION_PARTITION,
   DICTOL_ASSET_SCHEME,
@@ -320,12 +320,6 @@ export class DictionaryResourceProtocolHandlers {
     }
   }
 
-  private sortByKeyPosition<T extends { keyOrdinal: bigint }>(a: T, b: T): number {
-    if (a.keyOrdinal > b.keyOrdinal) return 1
-    if (a.keyOrdinal < b.keyOrdinal) return -1
-    return 0
-  }
-
   private async loadEntryDocument(
     request: Request,
     { dictionaryId, term, headwords }: DictionaryEntryLocation
@@ -334,7 +328,7 @@ export class DictionaryResourceProtocolHandlers {
     const dictionary = await requireDBService(this.runtime).getDictionary(String(dictionaryId))
     if (!dictionary) return textResponse('Dictionary not found', 404)
 
-    let entries: Array<{ word: string; html: string }>
+    let entries: DictionaryRecord[]
     try {
       entries = await this.readHeadwordEntries(dictionaryId, headwords ?? [term])
     } catch (error) {
@@ -355,10 +349,10 @@ export class DictionaryResourceProtocolHandlers {
     if (!entries.length) return textResponse('Entry not found', 404)
 
     const isPreview = new URL(request.url).searchParams.get('preview') === '1'
-    const entryContent = renderHeadwordEntries(entries, headwords)
     const response = stringResponse(
       request,
-      createEntryDocument(entryContent, String(dictionaryId), dictionary.customCss, {
+      createEntryDocument(entries, String(dictionaryId), dictionary.customCss, {
+        markHeadwords: true,
         includeContextMenu: !isPreview,
         includeCustomCss: !isPreview
       }),
@@ -367,8 +361,8 @@ export class DictionaryResourceProtocolHandlers {
     console.debug('[DictionaryEntry] load document', {
       dictionaryId,
       dictionaryName: dictionary.name,
-      keyText: entries[0].word,
-      htmlBytes: Buffer.byteLength(entryContent, 'utf8'),
+      keyText: entries[0].headword,
+      htmlBytes: entries.reduce((size, record) => size + Buffer.byteLength(record.html, 'utf8'), 0),
       takeMs: performance.now() - startedAt
     })
     return response
@@ -377,27 +371,11 @@ export class DictionaryResourceProtocolHandlers {
   private async readHeadwordEntries(
     dictionaryId: number,
     words: readonly string[]
-  ): Promise<Array<{ word: string; html: string }>> {
+  ): Promise<DictionaryRecord[]> {
     const { index } = await this.runtime.dictionaryIndexManager.acquire(dictionaryId)
-    const entries: Array<{ word: string; html: string }> = []
-    const seen = new Set<bigint>()
-    const seenRecords = new Set<string>()
-    for (const word of words) {
-      const matches = await index.exact(word)
-      const first = matches[0]
-      if (!first) continue
-      const ordinal = exactMatchOrdinal(matches)
-      if (seen.has(ordinal)) continue
-      seen.add(ordinal)
-      const entry = await this.runtime.mdictResourceManager.getEntryByLocators(
-        dictionaryId,
-        first.keyText,
-        matches.sort(this.sortByKeyPosition).map(({ locator }) => locator),
-        seenRecords
-      )
-      if (entry?.dictionaryId === String(dictionaryId)) entries.push(entry)
-    }
-    return entries
+    const { requests, isTruncated } = await collectRecordRequests(index, words)
+    if (isTruncated) console.debug('[DictionaryEntry] record limit reached', { dictionaryId })
+    return this.runtime.mdictResourceManager.readRecords(dictionaryId, requests)
   }
 
   private async loadAggregateEntryDocument(request: Request, term: string): Promise<Response> {
@@ -422,7 +400,8 @@ export class DictionaryResourceProtocolHandlers {
           return {
             dictionaryId: Number(dictionaryId),
             dictionaryName: dictionary.name,
-            html: renderHeadwordEntries(headwordEntries, headwords),
+            records: headwordEntries,
+            markHeadwords: true,
             customCss: dictionary.customCss
           }
         } catch (error) {
@@ -596,19 +575,6 @@ function createUnavailableEntryResponse(
   const escapedDetail = escapeHtml(detail)
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><style>body{margin:0;padding:32px 24px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#555;background:transparent;}h1{margin:0 0 8px;font-size:15px;font-weight:600;color:#b91c1c;}p{margin:0;font-size:13px;line-height:1.6;}</style></head><body><h1>无法加载词典「${escapedName}」</h1><p>${escapedDetail}</p></body></html>`
   return stringResponse(request, html, 'text/html; charset=utf-8')
-}
-
-function renderHeadwordEntries(
-  entries: readonly { word: string; html: string }[],
-  headwords?: readonly string[]
-): string {
-  if (!headwords?.length) return entries[0].html
-  return entries
-    .map(({ word, html }) => {
-      const sourceWord = escapeHtml(word)
-      return `<section class="dictol-headword" ${DICTIONARY_HEADWORD_ATTRIBUTE}="${sourceWord}">${html}</section>`
-    })
-    .join(ENTRY_SEPARATOR)
 }
 
 function escapeHtml(value: string): string {

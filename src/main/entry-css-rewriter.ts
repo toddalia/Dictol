@@ -20,7 +20,16 @@ export function rewriteDictionaryCss(
 
     root.walkRules((rule) => {
       if (isKeyframesRule(rule)) return
-      rule.selector = rewriteSelectors(rule.selector, dictionaryId)
+      try {
+        rule.selector = rewriteSelectors(rule.selector, dictionaryId)
+      } catch (error) {
+        console.warn('Skipping invalid dictionary selector', {
+          dictionaryId,
+          selector: rule.selector,
+          error
+        })
+        rule.remove()
+      }
     })
     root.walkAtRules('import', (rule) => {
       rule.params = rewriteCssImportParams(
@@ -52,8 +61,8 @@ export function rewriteDictionaryCss(
 
     return root.toString()
   } catch (error) {
-    console.warn('Failed to scope dictionary CSS; keeping original CSS', { dictionaryId, error })
-    return css
+    console.warn('Skipping dictionary CSS that could not be scoped', { dictionaryId, error })
+    return ''
   }
 }
 
@@ -89,7 +98,7 @@ function rewriteCssImportParams(
 }
 
 function rewriteSelectors(value: string, dictionaryId: number): string {
-  const sectionClass = `dictol-dictionary-section-${dictionaryId}`
+  const sectionClass = getDictionaryRootClass(dictionaryId)
   const bodyClass = getDictionaryBodyClass(dictionaryId)
   return selectorParser((root) => {
     root.each((selector) => {
@@ -184,6 +193,10 @@ function rewriteViewportHeightUnitsInValue(value: string): string {
     return
   })
   return changed ? parsed.toString() : value
+}
+
+export function getDictionaryRootClass(dictionaryId: number): string {
+  return `dictol-dictionary-section-${dictionaryId}`
 }
 
 export function getDictionaryBodyClass(dictionaryId: number): string {

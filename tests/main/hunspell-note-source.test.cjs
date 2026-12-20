@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type, @typescript-eslint/no-empty-function */
+/* eslint-disable @typescript-eslint/no-empty-function */
 const assert = require('node:assert/strict')
 const { once, EventEmitter } = require('node:events')
 const Module = require('node:module')
@@ -37,8 +37,9 @@ const headwords = ['сталь', 'стать']
 const exactUrl = createDictionaryEntryUrl(8, 'сталь')
 const headwordsUrl = createDictionaryEntryUrl(8, 'стали', { headwords })
 
-test('entry documents expose escaped source headwords only when showing distinct forms', async () => {
+test('entry documents expose escaped Record headwords including LINK without Hunspell', async () => {
   const protocols = new Map()
+  const batches = []
   const { DictionaryResourceProtocolHandlers } = load('src/main/resource-protocol-handlers.ts', {
     electron: { session: { defaultSession: { protocol: { handle() {} } } } },
     './app-runtime': {},
@@ -53,17 +54,25 @@ test('entry documents expose escaped source headwords only when showing distinct
         acquire: async () => ({
           index: {
             exact: async (keyText) => [
-              { keyText, normalizedKey: 'shared', keyOrdinal: keyText === 'сталь' ? 1n : 2n }
+              {
+                keyText,
+                locator: Buffer.from(keyText),
+                normalizedKey: 'shared',
+                keyOrdinal: keyText === 'сталь' ? 1n : 2n
+              }
             ]
           }
         })
       },
       mdictResourceManager: {
-        getEntryByLocators: async (id, word) => ({
-          dictionaryId: String(id),
-          word,
-          html: '<p>definition</p>'
-        })
+        readRecords: async (id, requests) => {
+          assert.equal(id, 8)
+          batches.push(requests)
+          return requests.map(({ headword }) => ({
+            headword: headword === 'went' ? 'go' : headword,
+            html: '<p>definition</p>'
+          }))
+        }
       }
     },
     {
@@ -85,40 +94,86 @@ test('entry documents expose escaped source headwords only when showing distinct
   const sections = await readEntry(
     createDictionaryEntryUrl(8, 'стали', { headwords: ['сталь', second] })
   )
+  assert.deepEqual(batches, [
+    ['сталь', second].map((headword) => ({ headword, locator: Buffer.from(headword) }))
+  ])
   assert.deepEqual(
     sections.map(({ nodeName }) => nodeName),
     ['section', 'hr', 'section']
   )
-  assert.deepEqual(sections[1].attrs, [{ name: 'class', value: 'dictol-entry-separator' }])
+  assert.deepEqual(sections[1].attrs, [
+    { name: 'class', value: 'dictol-entry-separator' },
+    { name: 'data-headword-change', value: '' }
+  ])
   assert.deepEqual(sections[2].attrs, [
-    { name: 'class', value: 'dictol-headword' },
+    { name: 'class', value: 'dictol-headword dictol-body-8' },
     { name: 'data-dictol-headword', value: second }
   ])
   assert.deepEqual(
     (await readEntry(exactUrl)).map(({ nodeName }) => nodeName),
     ['p']
   )
+  const response = await protocols.get('dictol-entry')(
+    new Request(createDictionaryEntryUrl(8, 'went'))
+  )
+  assert.match(await response.text(), /<body data-dictol-headword="go">/)
 })
 
-test('resolved MDX links only suppress duplicate records in the same dictionary document', async () => {
-  const { MdictResourceManager } = load('src/main/mdict-resource-manager.ts')
-  const manager = new MdictResourceManager({})
-  manager.acquire = async () => ({
-    readIndexRecords: async (records) =>
-      records.map((record) => (record === '@@@LINK=go' ? 'go definition' : record))
+test('DIDX requests preserve word priority, sort each word and limit each separately', async () => {
+  const { collectRecordRequests } = load('src/main/dictionary-records.ts')
+  const hit = (keyText, ordinal) => ({
+    keyText,
+    keyOrdinal: BigInt(ordinal),
+    locator: Buffer.from([ordinal])
   })
-  const seen = new Set()
-  const original = await manager.getEntryByLocators(8, 'went', ['past tense', '@@@LINK=go'], seen)
-  assert.match(original.html, /past tense.*go definition/)
-  assert.equal(await manager.getEntryByLocators(8, 'go', ['go definition'], seen), null)
-  const partial = await manager.getEntryByLocators(
-    8,
-    'going',
-    ['go definition', 'extra', 'extra'],
-    seen
+  const matches = {
+    went: [hit('Went', 30), hit('went', 29)],
+    go: Array.from({ length: 11 }, (_, i) => hit('go', 11 - i))
+  }
+  const { requests, isTruncated } = await collectRecordRequests(
+    { exact: async (word) => matches[word] ?? [] },
+    ['missing', 'went', 'go']
   )
-  assert.equal(partial.html, 'extra')
-  assert.equal((await manager.getEntryByLocators(8, 'go', ['go definition'])).html, 'go definition')
+  assert.equal(isTruncated, true)
+  assert.deepEqual(
+    requests.map((r) => r.locator[0]),
+    [29, 30, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  )
+  assert.deepEqual(
+    requests.slice(0, 2).map((r) => r.headword),
+    ['went', 'Went']
+  )
+})
+
+test('resource manager forwards one ordered batch and retains identical HTML at distinct locations', async () => {
+  const { MdictResourceManager } = load('src/main/mdict-resource-manager.ts')
+  const { MdictResourceFiles } = load('src/main/mdict-resource-files.ts')
+  const requests = ['went', 'go', 'go'].map((headword, i) => ({
+    headword,
+    locator: Buffer.from([i])
+  }))
+  const records = [
+    { headword: 'go', html: 'same' },
+    { headword: 'go', html: 'same' }
+  ]
+  let calls = 0
+  const manager = new MdictResourceManager({})
+  manager.acquire = async (id) =>
+    new MdictResourceFiles(
+      id,
+      {
+        async readRecords(batch) {
+          calls++
+          assert.equal(id, 8)
+          assert.deepEqual(batch, requests)
+          return records
+        }
+      },
+      null
+    )
+  assert.deepEqual(await manager.readRecords(8, []), [])
+  assert.equal(await manager.readRecords(8, requests), records)
+  assert.equal(calls, 1)
 })
 
 function noteFixture() {
