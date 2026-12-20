@@ -359,7 +359,8 @@ function getRuleForms(rule: HunspellRule, word: string, preferred: Set<string>):
 }
 
 // 中文等宽字符语言没有词形变化，Hunspell 表用 `字 st:变体` 记录繁简、异体和
-// 日本新字体的等价写法。整词 `st:` 优先，其余按替换字数从少到多组合。
+// 日本新字体的等价写法。整词 `st:` 优先，其余按替换字数从多到少组合，
+// 优先给出全简体/全繁体这类词典实际立目的写法，减少长词在候选上限下丢失。
 function getCharVariantForms(rule: HunspellRule, word: string): string[] {
   const chars = Array.from(word)
   if (chars.length < 2 || chars.length > MAX_CHAR_VARIANT_WORD_LENGTH) return []
@@ -402,7 +403,7 @@ function getCharVariantForms(rule: HunspellRule, word: string): string[] {
   walk(0, 0)
   return [...costBySpelling.entries()]
     .sort(([leftWord, leftCost], [rightWord, rightCost]) => {
-      if (leftCost !== rightCost) return leftCost - rightCost
+      if (leftCost !== rightCost) return rightCost - leftCost
       return leftWord < rightWord ? -1 : leftWord > rightWord ? 1 : 0
     })
     .map(([spelling]) => spelling)

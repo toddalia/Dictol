@@ -19,6 +19,8 @@ export declare class DidxIndex {
   static build(entries: Array<DidxEntry>, fingerprint: bigint, outputPath: string): Promise<DidxBuildResult>
   /** Return physical matches in the strict original/case tier, optionally truncated. */
   exact(query: string, limit?: number | undefined | null, cancelToken?: DidxCancelToken | undefined | null): Promise<Array<DidxMatch>>
+  /** Return strict original/case matches for several queries in one native call. */
+  exactMany(queries: Array<string>, limit?: number | undefined | null, cancelToken?: DidxCancelToken | undefined | null): Promise<Array<Array<DidxMatch>>>
   loose(query: string, limit?: number | undefined | null, cancelToken?: DidxCancelToken | undefined | null): Promise<Array<DidxMatch>>
   prefix(query: string, limit?: number | undefined | null, cancelToken?: DidxCancelToken | undefined | null): Promise<Array<DidxMatch>>
   normalCandidates(query: string, limit?: number | undefined | null, cancelToken?: DidxCancelToken | undefined | null): Promise<Array<DidxMatch>>

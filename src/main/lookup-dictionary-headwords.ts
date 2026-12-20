@@ -10,7 +10,7 @@ import {
 
 export type ResolveBaseForms = (query: string) => Promise<string[]>
 
-const FORM_BATCH_SIZE = 4
+const FORM_BATCH_SIZE = 32
 
 function distinctVariants(query: string, forms: string[]): string[] {
   const seen = new Set([query.normalize('NFC').toLowerCase()])
@@ -37,7 +37,7 @@ async function lookupBaseForms(
   for (let i = 0; i < variants.length; i += FORM_BATCH_SIZE) {
     if (options?.signal?.aborted || options?.cancelToken?.isCancelled) return []
     const batch = variants.slice(i, i + FORM_BATCH_SIZE)
-    const results = await Promise.all(batch.map((form) => service.exact(form, options)))
+    const results = await service.exactMany(batch, options)
     matches.push(...results.filter((group) => group.length))
   }
   return matches

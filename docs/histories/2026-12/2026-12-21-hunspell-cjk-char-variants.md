@@ -3,9 +3,9 @@
 ## 结果与改动
 
 - `src/main/hunspell-engine.ts`：`HunspellLexicon.lookup` 在整词 `getRuleForms` 之后增加 `getCharVariantForms`，参照 Ciyue 的实现对含宽字符（≥ U+2E80）的多字词逐字取单字映射（`readStems`）并做笛卡尔积组合。
-  - 组合按替换字数升序、同代价字典序输出；整词 `st:` 结果仍在 `preferred` 中排最前。
+  - 组合按替换字数**降序**输出（优先全简/全繁），同代价按字典序；整词 `st:` 结果仍在 `preferred` 中排最前。排序调整见 [2026-12-21-hunspell-batch-exact](./2026-12-21-hunspell-batch-exact.md)。
   - 限制：输入 64 字以内、组合数 4096 以内，超出直接放弃；过滤含空格的多词 stem（`复/Xx call st:復 call` 这类会经 `analyze` 混入的条目）。
-  - 最终候选仍受 `MAX_HUNSPELL_FORMS = 16` 截断。
+  - 最终候选受 `MAX_HUNSPELL_FORMS` 截断；该常量现已从 16 提高到 64，查询改用 DIDX 批量 `exactMany`，见 [2026-12-21-hunspell-batch-exact](./2026-12-21-hunspell-batch-exact.md)。
 - `tests/main/hunspell-engine.test.cjs`：新增 2 个测试，覆盖 `闲适`/`电脑`/`发`/`复` 的逐字组合与词级映射优先。
 
 ## 验证与剩余事项

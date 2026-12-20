@@ -24,6 +24,11 @@ test('dictionary binding exposes readers and round-trips DIDX entries', async ()
       assert.equal(matches.length, 1)
       assert.equal(matches[0].keyText, 'banana')
       assert.deepEqual(matches[0].locator, entries[1].locator)
+      const batch = await index.exactMany(['banana', 'apple', 'missing'])
+      assert.deepEqual(
+        batch.map((group) => group.map((match) => match.keyText)),
+        [['banana'], ['apple'], []]
+      )
       assert.equal((await index.prefix('app'))[0].keyText, 'apple')
     } finally {
       assert.equal(index.close(), true)

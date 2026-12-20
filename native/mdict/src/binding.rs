@@ -493,6 +493,22 @@ impl DidxIndex {
         }))
     }
 
+    /// Return strict original/case matches for several queries in one native call.
+    #[napi(ts_return_type = "Promise<Array<Array<DidxMatch>>>")]
+    pub fn exact_many(
+        &self,
+        queries: Vec<String>,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<ExactManyDidxTask>> {
+        Ok(AsyncTask::new(ExactManyDidxTask {
+            index: self.index.get()?,
+            queries,
+            limit: limit.map(|n| n as usize),
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
+        }))
+    }
+
     #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
     pub fn loose(
         &self,
@@ -1268,6 +1284,44 @@ impl Task for QueryDidxTask {
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output.into_iter().map(Into::into).collect())
+    }
+}
+
+pub struct ExactManyDidxTask {
+    index: Arc<CoreDidxIndex>,
+    queries: Vec<String>,
+    limit: Option<usize>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Task for ExactManyDidxTask {
+    type Output = Vec<Vec<crate::IndexMatch>>;
+    type JsValue = Vec<Vec<DidxMatch>>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let cancel = self.cancel.as_deref();
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(to_napi_error(crate::Error::Cancelled));
+        }
+        let mut results = Vec::with_capacity(self.queries.len());
+        for query in &self.queries {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(to_napi_error(crate::Error::Cancelled));
+            }
+            results.push(
+                self.index
+                    .exact_with_cancel(query, self.limit, cancel)
+                    .map_err(to_napi_error)?,
+            );
+        }
+        Ok(results)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output
+            .into_iter()
+            .map(|matches| matches.into_iter().map(Into::into).collect())
+            .collect())
     }
 }
 

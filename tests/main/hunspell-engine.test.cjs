@@ -224,8 +224,8 @@ test('combines CJK character mappings for words without whole-word entries', asy
   )
   const { readHunspellSource, HunspellLexicon } = loadEngine()
   const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
-  assert.deepEqual(engine.getBaseForms('闲适'), ['閒适', '闲適', '閒適'])
-  assert.deepEqual(engine.getBaseForms('电脑'), ['电腦', '電脑', '電腦'])
+  assert.deepEqual(engine.getBaseForms('闲适'), ['閒適', '閒适', '闲適'])
+  assert.deepEqual(engine.getBaseForms('电脑'), ['電腦', '电腦', '電脑'])
   assert.deepEqual(engine.getBaseForms('发'), ['發', '髮'])
   assert.ok(engine.getBaseForms('复').includes('復'))
   assert.ok(engine.getBaseForms('复').includes('複'))
@@ -240,6 +240,20 @@ test('word-level CJK mappings stay ahead of character combinations', async (t) =
   assert.equal(forms[0], '復制')
   assert.ok(forms.includes('複製'))
   assert.ok(forms.includes('复製'))
+})
+
+test('prefers full CJK variants and keeps more than sixteen combinations (发达国家)', async (t) => {
+  const { directory, add } = fixture(t)
+  add(
+    'zh',
+    'SET UTF-8\nLANG zh\nFLAG long\n',
+    '5\n发/Xx st:發\n发/Xx st:髮\n达 st:達\n国 st:國\n家 st:傢\n'
+  )
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
+  const forms = engine.getBaseForms('发达国家')
+  assert.equal(forms.length, 23)
+  assert.equal(forms.indexOf('發達國家'), 5)
 })
 
 test('reduces inflected phrases token by token, like a phrasal verb', async (t) => {

@@ -1,4 +1,4 @@
-export const MAX_HUNSPELL_FORMS = 16
+export const MAX_HUNSPELL_FORMS = 64
 export const MAX_HUNSPELL_PATH_LENGTH = 4096
 export const MAX_HUNSPELL_WORD_LENGTH = 80
 export const MAX_HUNSPELL_PHRASE_WORDS = 5
