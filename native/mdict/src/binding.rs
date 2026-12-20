@@ -667,6 +667,24 @@ impl Mdx {
         }))
     }
 
+    /// 按输入顺序解析 LINK 并按最终 Record 区间去重。
+    #[napi(ts_return_type = "Promise<DictionaryRecord[]>")]
+    pub fn read_records(
+        &self,
+        requests: Vec<DictionaryRecordRequest>,
+    ) -> Result<AsyncTask<ReadRecordsTask>> {
+        Ok(AsyncTask::new(ReadRecordsTask {
+            dictionary: self.dictionary.get()?,
+            requests: requests
+                .into_iter()
+                .map(|request| crate::RecordRequest {
+                    headword: request.headword,
+                    locator: request.locator.to_vec(),
+                })
+                .collect(),
+        }))
+    }
+
     /// 创建顺序 key+record 批量扫描器。
     #[napi(ts_return_type = "MdxEntryScanner")]
     pub fn entries(&self) -> Result<MdxEntryScanner> {
@@ -1267,6 +1285,44 @@ impl Task for ValidateDidxTask {
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
+    }
+}
+
+#[napi(object, object_to_js = false)]
+pub struct DictionaryRecordRequest {
+    pub headword: String,
+    pub locator: Buffer,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct DictionaryRecord {
+    pub headword: String,
+    pub html: String,
+}
+
+pub struct ReadRecordsTask {
+    dictionary: Arc<CoreMdx>,
+    requests: Vec<crate::RecordRequest>,
+}
+
+impl Task for ReadRecordsTask {
+    type Output = Vec<crate::DictionaryRecord>;
+    type JsValue = Vec<DictionaryRecord>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        self.dictionary
+            .read_records(std::mem::take(&mut self.requests))
+            .map_err(to_napi_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output
+            .into_iter()
+            .map(|record| DictionaryRecord {
+                headword: record.headword,
+                html: record.html,
+            })
+            .collect())
     }
 }
 

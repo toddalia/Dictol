@@ -39,7 +39,7 @@ pub use mdd::{
     MddListPrefix,
 };
 pub use mdict::Mdict;
-pub use mdx::Mdx;
+pub use mdx::{DictionaryRecord, Mdx, RecordRequest};
 pub use mdx_index::{MdxIndexSource, decode_mdx_locator};
 pub use model::{EncryptionSummary, Entry, FileKind, Key, MddKey, Metadata, Version, Warning};
 pub use options::{CacheOptions, Credentials, Limits, OpenOptions};

@@ -129,6 +129,8 @@ export declare class Mdx {
   buildIndex(outputPath: string): Promise<DidxBuildResult>
   /** Read an opaque MDX index locator, optionally resolving LINK records. */
   readIndexRecord(locator: Buffer, redirectLink?: boolean | undefined | null): Promise<string>
+  /** 按输入顺序解析 LINK 并按最终 Record 区间去重。 */
+  readRecords(requests: Array<DictionaryRecordRequest>): Promise<DictionaryRecord[]>
   /** 创建顺序 key+record 批量扫描器。 */
   entries(): MdxEntryScanner
   /** 读取一个可能跨越多个 Record Block 的原始 record。 */
@@ -196,6 +198,16 @@ export interface DictionaryMetadata {
 export interface DictionaryRawEntry {
   keyText: string
   data: Buffer
+}
+
+export interface DictionaryRecord {
+  headword: string
+  html: string
+}
+
+export interface DictionaryRecordRequest {
+  headword: string
+  locator: Buffer
 }
 
 /** DIDX 构建结果。 */

@@ -10,6 +10,23 @@ use crate::{Error, LinkError, Mdict, Result};
 
 const MAX_LINK_REDIRECTS: usize = 16;
 
+/// 一个 DIDX 匹配项。调用方按展示顺序传入，locator 由 MDX 解析。
+pub struct RecordRequest {
+    /// 当前匹配的原始 Key。
+    pub headword: String,
+    /// DIDX 中保存的 MDX locator。
+    pub locator: Vec<u8>,
+}
+
+/// 跟随 LINK 后的独立释义。
+#[derive(Debug, PartialEq, Eq)]
+pub struct DictionaryRecord {
+    /// 实际提供释义的 Key。
+    pub headword: String,
+    /// 已展开 StyleSheet 的文本。
+    pub html: String,
+}
+
 /// Text-oriented MDX entry point.
 #[derive(Debug)]
 pub struct Mdx {
@@ -89,14 +106,30 @@ impl Mdx {
         record_end: u64,
         redirect_link: bool,
     ) -> Result<String> {
-        let bytes = self.inner.read_record(record_start, record_end)?;
-        let text = decode_lossy(&bytes, &self.inner.metadata().encoding);
-        let text = if redirect_link {
-            self.resolve_text(text)?
-        } else {
-            text
-        };
-        Ok(self.expand_style_sheet(&text))
+        let record = self
+            .read_unique_record(
+                (record_start, record_end),
+                String::new(),
+                redirect_link,
+                None,
+            )?
+            .expect("a single record cannot be a duplicate");
+        Ok(record.html)
+    }
+
+    /// 按请求顺序读取。同一批中指向同一最终区间的释义只输出一次。
+    pub fn read_records(&self, requests: Vec<RecordRequest>) -> Result<Vec<DictionaryRecord>> {
+        let mut seen = HashSet::new();
+        let mut records = Vec::with_capacity(requests.len());
+        for request in requests {
+            let range = crate::decode_mdx_locator(&request.locator)?;
+            if let Some(record) =
+                self.read_unique_record(range, request.headword, true, Some(&mut seen))?
+            {
+                records.push(record);
+            }
+        }
+        Ok(records)
     }
 
     /// 查找 key，解析 LINK 并返回 StyleSheet 展开后的 UTF-8 文本。
@@ -117,12 +150,29 @@ impl Mdx {
             .collect()
     }
 
-    /// 严格跟随 LINK 链，返回最终尚未展开 StyleSheet 的文本。
-    fn resolve_text(&self, mut text: String) -> Result<String> {
+    fn read_unique_record(
+        &self,
+        mut range: (u64, u64),
+        mut headword: String,
+        redirect_link: bool,
+        seen: Option<&mut HashSet<(u64, u64)>>,
+    ) -> Result<Option<DictionaryRecord>> {
+        // visited 只追踪当前 LINK 链，seen 只包含本批已经输出的最终 Record。
         let mut visited = HashSet::new();
         for depth in 0..=MAX_LINK_REDIRECTS {
-            let Some(target) = parse_link_target(&text) else {
-                return Ok(text);
+            if seen.as_ref().is_some_and(|ranges| ranges.contains(&range)) {
+                return Ok(None);
+            }
+            let bytes = self.inner.read_record(range.0, range.1)?;
+            let text = decode_lossy(&bytes, &self.inner.metadata().encoding);
+            let Some(target) = parse_link_target(&text).filter(|_| redirect_link) else {
+                if let Some(ranges) = seen {
+                    ranges.insert(range);
+                }
+                return Ok(Some(DictionaryRecord {
+                    headword,
+                    html: self.expand_style_sheet(text),
+                }));
             };
             if depth == MAX_LINK_REDIRECTS {
                 return Err(LinkError::TooDeep {
@@ -142,20 +192,18 @@ impl Mdx {
                 .ok_or_else(|| LinkError::Missing {
                     target: target.to_owned(),
                 })?;
-            let bytes = self
-                .inner
-                .read_record(found.record_start, found.record_end)?;
-            text = decode_lossy(&bytes, &self.inner.metadata().encoding);
+            range = (found.record_start, found.record_end);
+            headword = found.text;
         }
         unreachable!()
     }
 
     /// 在存在 StyleSheet 时展开 compact record，否则原样复制文本。
-    fn expand_style_sheet(&self, source: &str) -> String {
+    fn expand_style_sheet(&self, source: String) -> String {
         if self.style_sheet.is_empty() {
-            source.to_owned()
+            source
         } else {
-            expand_compact(source, &self.style_sheet)
+            expand_compact(&source, &self.style_sheet)
         }
     }
 }
