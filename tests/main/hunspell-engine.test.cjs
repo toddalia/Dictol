@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type */
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const { mkdtempSync, writeFileSync, rmSync } = require('node:fs')

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/explicit-function-return-type */
 const { accessSync, constants, statSync } = require('node:fs')
 const { join, resolve, toNamespacedPath } = require('node:path')
 
