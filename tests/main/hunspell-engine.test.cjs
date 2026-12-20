@@ -171,6 +171,8 @@ test('rule status, retries and enabled paths follow changes without loading conf
   rmSync(path.join(directory, 'plain.dic'))
   assert.match((await service.list())[0].loadError, /\.dic/)
   assert.deepEqual(await service.getBaseForms('went'), [])
+  await service.setEnabled(source.path, false)
+  assert.deepEqual(await service.list(), [{ ...source, enabled: false }])
   writeRules()
   await service.setEnabled(source.path, true)
   assert.deepEqual(await service.list(), [source])

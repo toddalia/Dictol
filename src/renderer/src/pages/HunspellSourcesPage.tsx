@@ -74,13 +74,13 @@ export function HunspellSourcesPage(): React.JSX.Element {
                   </p>
                   {source.loadError && (
                     <p className="mt-1 break-all text-xs text-destructive" role="alert">
-                      加载失败，恢复文件后可重新启用。{source.loadError}
+                      加载失败，可先停用或移除，或恢复文件后重新启用。{source.loadError}
                     </p>
                   )}
                 </div>
                 <Switch
                   aria-label={`启用规则 ${source.name}`}
-                  checked={source.enabled && !source.loadError}
+                  checked={source.enabled}
                   disabled={isUpdating}
                   onCheckedChange={(enabled) =>
                     setEnabled.mutate(

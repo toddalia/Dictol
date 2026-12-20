@@ -26,7 +26,7 @@ export class HunspellService {
       sources.map(async (source) => {
         if (!source.enabled) return source
         try {
-          await this.request({ action: 'open', path: source.path })
+          await this.request({ action: 'check', path: source.path })
           return source
         } catch (error) {
           return { ...source, loadError: error instanceof Error ? error.message : String(error) }
