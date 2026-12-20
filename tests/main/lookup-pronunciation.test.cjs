@@ -105,6 +105,7 @@ function createPopupFixture() {
   const { code } = transformSync(readFileSync(filename, 'utf8'), { loader: 'ts', format: 'cjs' })
   const imports = {
     '../../shared/selection-explanation': { SELECTION_EXPLANATION_MAX_WORD_LENGTH: 200 },
+    '../lib/dictionary-note-source': { loadDictionaryNotePage: (view, url) => view.loadURL(url) },
     '../dictionary-entry-url': { createDictionaryEntryUrl: (id, word) => `${id}/${word}` }
   }
   const compiled = { exports: {} }

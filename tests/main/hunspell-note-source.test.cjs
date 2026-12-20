@@ -33,6 +33,7 @@ function load(entry, mocks = {}) {
 const { createDictionaryAggregateUrl, createDictionaryEntryUrl } = load(
   'src/main/dictionary-entry-url.ts'
 )
+const source = load('src/main/lib/dictionary-note-source.ts')
 const headwords = ['сталь', 'стать']
 const exactUrl = createDictionaryEntryUrl(8, 'сталь')
 const headwordsUrl = createDictionaryEntryUrl(8, 'стали', { headwords })
@@ -180,7 +181,7 @@ function noteFixture() {
   const notes = new EventEmitter()
   const db = {
     createDictionaryNote: async (note) => notes.emit('note', note),
-    lookupDictionaryEntryGroup: async () => ({ dictionaries: [{ dictionaryId: '8', headwords }] })
+    lookupDictionaryEntryGroup: async () => assert.fail('unexpected second lookup')
   }
   let url = ''
   const scripts = []
@@ -192,15 +193,26 @@ function noteFixture() {
     acceptsHostSender: (id) => id === 11,
     show() {},
     sendToMainWindow() {},
-    async loadURL(nextUrl) {
+    async loadURL(nextUrl, { extraHeaders }) {
       url = nextUrl
+      const term = new URL(url).searchParams.get('term')
+      const words = term === 'went' ? ['went', 'go'] : term === 'стали' ? headwords : [term]
+      source.registerDictionaryNoteRecords(
+        new Request(url, { headers: { 'x-dictol-note-page': extraHeaders.split(':')[1].trim() } }),
+        [{ dictionaryId: 8, records: words.map((headword) => ({ headword })) }]
+      )
     },
     webContents: new EventEmitter()
   }
   view.webContents.setWindowOpenHandler = () => {}
   view.webContents.executeJavaScript = async (source) => {
     scripts.push(source)
-    return [url.includes('/__dictol_aggregate') ? '8' : null, 'СТАТЬ']
+    const term = new URL(url).searchParams.get('term')
+    return [
+      url.includes('/__dictol_aggregate') ? '8' : null,
+      term === 'сталь' ? 0 : 1,
+      term === 'went' ? 'go' : term === 'сталь' ? term : 'стать'
+    ]
   }
   const runtime = {
     dbService: db,
@@ -219,6 +231,7 @@ function noteFixture() {
 test('text excerpts use the second selected headword and an exact page keeps its original term', async () => {
   const { DictionaryViewController } = load('src/main/controller/dictionary-view.ts', {
     electron: { ipcMain: { handle() {}, on() {} } },
+    '../lib/dictionary-note-source': source,
     '../lib/dictionary-context-image': {},
     '../service/dictionary-note-image': {}
   })
@@ -241,11 +254,34 @@ test('text excerpts use the second selected headword and an exact page keeps its
   controller.createNote({ sender: { id: 9 } }, 'exact definition', 8)
   assert.equal((await exactNote)[0].sourceEntryTerm, 'сталь')
   assert.equal(view.getURL(), exactUrl)
-  assert.deepEqual(scripts, [])
+  assert.equal(scripts.length, 1)
+  await controller.show({ sender: { id: 11 } }, { dictionaryId: '8', term: 'went' })
+  const linked = once(notes, 'note')
+  await controller.createTextNote(view, 'linked')
+  assert.deepEqual((await linked)[0].relatedTerms, ['went', 'go'])
+  view.webContents.executeJavaScript = async () => [null, 0, 'went']
+  const direct = once(notes, 'note')
+  await controller.createTextNote(view, 'direct')
+  assert.deepEqual((await direct)[0].relatedTerms, ['went'])
+  notes.on('note', () => assert.fail('unexpected note'))
+  for (const invalid of [
+    [null, 1, 'went'],
+    [null, 1, 'fake'],
+    [null, 2, 'go']
+  ]) {
+    view.webContents.executeJavaScript = async () => invalid
+    assert.equal(await source.readDictionaryNoteLocation(view, 8), undefined)
+  }
+  view.webContents.executeJavaScript = async () => {
+    await source.loadDictionaryNotePage(view, view.getURL())
+    return [null, 1, 'go']
+  }
+  assert.equal(await source.readDictionaryNoteLocation(view, 8), undefined)
 })
 
-test('aggregate image excerpts use the clicked headword and keep rewritten resource ID precedence', async () => {
+test('aggregate image excerpts use the clicked headword and reject conflicting resource IDs', async () => {
   let menuItems
+  let duringConversion
   const { DictionaryViewController } = load('src/main/controller/dictionary-view.ts', {
     electron: {
       Menu: {
@@ -255,12 +291,16 @@ test('aggregate image excerpts use the clicked headword and keep rewritten resou
         }
       }
     },
+    '../lib/dictionary-note-source': source,
     '../lib/dictionary-context-image': {
       readDictionaryContextImage: async () => ({
         bytes: Buffer.from('fixture'),
         mimeType: 'image/png'
       }),
-      convertDictionaryContextImageToPng: async ({ bytes }) => bytes
+      convertDictionaryContextImageToPng: async ({ bytes }) => {
+        await duringConversion?.()
+        return bytes
+      }
     },
     '../service/dictionary-note-image': {
       createDictionaryNoteWithImages: (db, note) => db.createDictionaryNote(note)
@@ -282,21 +322,45 @@ test('aggregate image excerpts use the clicked headword and keep rewritten resou
   assert.deepEqual(note.relatedTerms, ['стали', 'стать'])
   assert.equal(note.sourceEntryTerm, 'стать')
   assert.equal(note.sourceDictionaryId, '8')
-  const crossDictionary = await extractImage('dictol-entry://dictionary-4.dictol/image.png')
-  assert.equal(crossDictionary.sourceEntryTerm, 'стали')
-  assert.equal(crossDictionary.sourceDictionaryId, '4')
+  let saved = false
+  notes.on('note', () => {
+    saved = true
+  })
+  await controller.createImageNote(view, {
+    srcURL: 'dictol-entry://dictionary-4.dictol/image.png',
+    x: 13,
+    y: 21
+  })
+  assert.equal(saved, false)
+  duringConversion = () => source.loadDictionaryNotePage(view, view.getURL())
+  await controller.createImageNote(view, {
+    srcURL: 'dictol-entry://dictionary-8.dictol/image.png',
+    x: 13,
+    y: 21
+  })
+  duringConversion = undefined
+  assert.equal(saved, false)
+  menuItems.find((item) => item.label === '摘抄').click()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(saved, false)
 })
 
-test('selection explanation excerpts use the second selected headword', async () => {
+test('selection explanation validates text and image sources with and without Hunspell', async () => {
   const { SelectionExplanationAction } = load('src/main/action/selection-explanation.ts', {
     electron: {},
     '../ocr/ocr': {},
-    '../lib/dictionary-context-image': {},
-    '../service/dictionary-note-image': {},
+    '../lib/dictionary-note-source': source,
+    '../lib/dictionary-context-image': {
+      readDictionaryContextImage: async () => ({ bytes: Buffer.from('fixture') }),
+      convertDictionaryContextImageToPng: async ({ bytes }) => bytes
+    },
+    '../service/dictionary-note-image': {
+      createDictionaryNoteWithImages: (db, note) => db.createDictionaryNote(note)
+    },
     '../selection-window-behavior': {}
   })
   const { runtime, view, notes } = noteFixture()
-  await view.loadURL(headwordsUrl)
+  await source.loadDictionaryNotePage(view, headwordsUrl)
   const explanation = new SelectionExplanationAction(runtime)
   explanation.explanationPayload = {
     mode: 'dictionary',
@@ -311,4 +375,18 @@ test('selection explanation excerpts use the second selected headword', async ()
   assert.deepEqual(note.relatedTerms, ['стали', 'стать'])
   assert.equal(note.sourceEntryTerm, 'стать')
   assert.equal(note.sourceDictionaryId, '8')
+  await source.loadDictionaryNotePage(view, createDictionaryEntryUrl(8, 'went'))
+  explanation.explanationPayload.word = 'went'
+  const linked = once(notes, 'note')
+  await explanation.createTextNote('linked')
+  assert.deepEqual((await linked)[0].relatedTerms, ['went', 'go'])
+  const image = once(notes, 'note')
+  await explanation.createImageNote(view, {
+    x: 5,
+    y: 6,
+    srcURL: 'dictol-entry://dictionary-8.dictol/image.png'
+  })
+  const [saved] = await image
+  assert.equal(saved.sourceEntryTerm, 'go')
+  assert.deepEqual(saved.relatedTerms, ['went', 'go'])
 })

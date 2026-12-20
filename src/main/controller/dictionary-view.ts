@@ -28,8 +28,10 @@ import {
   readDictionaryContextImage
 } from '../lib/dictionary-context-image'
 import {
+  type DictionaryNotePageSource,
+  currentNotePage,
   dictionaryNoteTerms,
-  matchDictionaryNoteHeadword,
+  loadDictionaryNotePage,
   readDictionaryNoteLocation
 } from '../lib/dictionary-note-source'
 import type {
@@ -41,10 +43,9 @@ import { BaseController } from './base-controller'
 import { dismissSearchPopover } from './search-popover'
 
 type DictionaryNotePage = {
-  url: string
   term: string
   dictionaryId?: number
-  headwords?: string[]
+  source: DictionaryNotePageSource
 }
 
 export class DictionaryViewController extends BaseController {
@@ -134,7 +135,7 @@ export class DictionaryViewController extends BaseController {
     view.show()
 
     try {
-      await view.loadURL(url)
+      await loadDictionaryNotePage(view, url)
       if (this.runtime.isDisposed) return
       if (version !== this.loadVersion || this.desiredUrl !== url) return
       this.loadedUrl = url
@@ -237,8 +238,7 @@ export class DictionaryViewController extends BaseController {
       relatedTerms = dictionaryNoteTerms(page.term, context.term)
       await this.db.createDictionaryNote({
         relatedTerms,
-        sourceDictionaryId:
-          context.sourceDictionaryId === undefined ? null : String(context.sourceDictionaryId),
+        sourceDictionaryId: String(context.sourceDictionaryId),
         sourceEntryTerm: context.term,
         excerpt: normalizedText
       })
@@ -363,7 +363,8 @@ export class DictionaryViewController extends BaseController {
     if (view.isDestroyed || !view.isVisible) return null
     const url = view.getURL()
     const page = parseDictionaryEntryUrl(url) ?? parseDictionaryAggregateUrl(url)
-    return page ? { url, ...page } : null
+    const source = currentNotePage(view)
+    return page && source ? { ...page, source } : null
   }
 
   private async resolveNoteSource(
@@ -371,36 +372,12 @@ export class DictionaryViewController extends BaseController {
     page: DictionaryNotePage,
     suppliedDictionaryId?: number,
     point?: Point
-  ): Promise<{ term: string; sourceDictionaryId?: number } | null> {
-    const { dictionaryId, headwords, term, url } = page
-    if (dictionaryId !== undefined && !headwords) return { term, sourceDictionaryId: dictionaryId }
-
-    const position = await readDictionaryNoteLocation(view.webContents, point)
-    const sourceDictionaryId =
-      dictionaryId ??
-      (point
-        ? (suppliedDictionaryId ?? position.dictionaryId)
-        : (position.dictionaryId ?? suppliedDictionaryId))
-    let allowedHeadwords = headwords
-    if (
-      dictionaryId === undefined &&
-      position.headword &&
-      sourceDictionaryId !== undefined &&
-      sourceDictionaryId === position.dictionaryId
-    ) {
-      const group = await this.db.lookupDictionaryEntryGroup(
-        term,
-        this.runtime.dictionarySearchScope.get()
-      )
-      allowedHeadwords = group?.dictionaries.find(
-        (match) => match.dictionaryId === String(sourceDictionaryId)
-      )?.headwords
-    }
-    if (view.isDestroyed || !view.isVisible || view.getURL() !== url) return null
-    return {
-      term: matchDictionaryNoteHeadword(position.headword, allowedHeadwords) ?? term,
-      sourceDictionaryId
-    }
+  ): Promise<{ term: string; sourceDictionaryId: number } | null> {
+    const position = await readDictionaryNoteLocation(view, page.dictionaryId, point)
+    if (!position || currentNotePage(view) !== page.source) return null
+    if (suppliedDictionaryId !== undefined && suppliedDictionaryId !== position.dictionaryId)
+      return null
+    return { term: position.headword, sourceDictionaryId: position.dictionaryId }
   }
 
   private parseSourceDictionaryId(value: unknown): number | undefined {
@@ -422,7 +399,7 @@ export class DictionaryViewController extends BaseController {
   ): Promise<boolean> {
     view.show()
     try {
-      await view.loadURL(url)
+      await loadDictionaryNotePage(view, url)
       if (this.runtime.isDisposed) return false
       if (version !== this.loadVersion) return false
       this.loadedUrl = url
@@ -503,6 +480,7 @@ export class DictionaryViewController extends BaseController {
   private showContextMenu(view: WebContentsViewManager, params: Electron.ContextMenuParams): void {
     const window = this.runtime.mainWindow
     if (!window) return
+    const menuPage = currentNotePage(view)
 
     if (params.hasImageContents) {
       const menuItems: Electron.MenuItemConstructorOptions[] = [
@@ -522,7 +500,10 @@ export class DictionaryViewController extends BaseController {
         },
         {
           label: '摘抄',
-          click: () => void this.createImageNote(view, params)
+          click: () => {
+            if (menuPage && currentNotePage(view) === menuPage)
+              void this.createImageNote(view, params)
+          }
         }
       ]
       Menu.buildFromTemplate(menuItems).popup({
@@ -552,7 +533,9 @@ export class DictionaryViewController extends BaseController {
       },
       {
         label: '摘抄',
-        click: () => void this.createTextNote(view, text)
+        click: () => {
+          if (menuPage && currentNotePage(view) === menuPage) void this.createTextNote(view, text)
+        }
       }
     ]
 
@@ -588,10 +571,10 @@ export class DictionaryViewController extends BaseController {
       const png = image && (await convertDictionaryContextImageToPng(image))
       if (!png) throw new Error('无法读取词典图片')
 
+      if (currentNotePage(view) !== page.source) return
       await createDictionaryNoteWithImages(this.db, {
         relatedTerms,
-        sourceDictionaryId:
-          context.sourceDictionaryId === undefined ? null : String(context.sourceDictionaryId),
+        sourceDictionaryId: String(context.sourceDictionaryId),
         sourceEntryTerm: context.term,
         imageBytes: [new Uint8Array(png)]
       })

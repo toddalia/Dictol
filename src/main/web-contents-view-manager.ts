@@ -89,8 +89,8 @@ export class WebContentsViewManager {
     if (!this.isDestroyed) this.view.setBackgroundColor(color)
   }
 
-  loadURL(url: string): Promise<void> {
-    return this.webContents.loadURL(url)
+  loadURL(url: string, options?: Electron.LoadURLOptions): Promise<void> {
+    return this.webContents.loadURL(url, options)
   }
 
   loadFile(filePath: string): Promise<void> {

@@ -43,6 +43,7 @@ async function setup(platform = process.platform) {
     'main/action/selection-explanation.ts',
     {
       '../../shared/selection-explanation': { SELECTION_EXPLANATION_MAX_WORD_LENGTH: 200 },
+      '../lib/dictionary-note-source': { loadDictionaryNotePage: (view, url) => view.loadURL(url) },
       '../dictionary-entry-url': { createDictionaryEntryUrl: (id, word) => `${id}/${word}` },
       '@dictol/macos-native': { isNativeWindowVisible: (handle) => handle.visible },
       '../output-path': { resolveRendererUrl: (path) => path },

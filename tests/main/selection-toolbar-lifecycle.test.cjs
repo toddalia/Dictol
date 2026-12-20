@@ -713,6 +713,7 @@ for (const platform of ['darwin', 'win32']) {
             })
           }
         },
+        '../lib/dictionary-note-source': { currentNotePage: () => undefined },
         '../lib/dictionary-context-image': images,
         '../../shared/selection-explanation': { SELECTION_EXPLANATION_MAX_WORD_LENGTH: 200 }
       }

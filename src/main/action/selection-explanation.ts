@@ -18,8 +18,10 @@ import {
   readDictionaryContextImage
 } from '../lib/dictionary-context-image'
 import {
+  type DictionaryNotePageSource,
+  currentNotePage,
   dictionaryNoteTerms,
-  matchDictionaryNoteHeadword,
+  loadDictionaryNotePage,
   readDictionaryNoteLocation
 } from '../lib/dictionary-note-source'
 import { createDictionaryNoteWithImages } from '../service/dictionary-note-image'
@@ -27,6 +29,7 @@ import type { DictionaryNoteCreationResultEvent } from '../../shared/dictionary-
 import {
   createDictionaryEntryUrl,
   parseDictionaryEntryNavigation,
+  parseDictionaryEntryResourceUrl,
   parseDictionaryEntryUrl,
   type DictionaryEntryLocation
 } from '../dictionary-entry-url'
@@ -50,6 +53,7 @@ const EXPLANATION_MOVE_FRAME = 16
 type ExplanationSize = { width: number; height: number }
 type PendingExplanationLoading = { requestId: number; resolve: () => void }
 type ExplanationNoteContext = DictionaryEntryLocation & {
+  source: DictionaryNotePageSource
   url: string
   view: WebContentsViewManager
 }
@@ -510,17 +514,17 @@ export class SelectionExplanationAction {
     ) {
       return null
     }
-    return { ...entry, url, view }
+    const source = currentNotePage(view)
+    return source ? { ...entry, url, view, source } : null
   }
 
   private async resolveNoteSourceTerm(
-    { term, headwords, view, url }: ExplanationNoteContext,
+    { dictionaryId, view, source }: ExplanationNoteContext,
     point?: Point
   ): Promise<string | undefined> {
-    if (!headwords) return term
-    const { headword } = await readDictionaryNoteLocation(view.webContents, point)
-    if (view.isDestroyed || !view.isVisible || view.getURL() !== url) return undefined
-    return matchDictionaryNoteHeadword(headword, headwords) ?? term
+    const position = await readDictionaryNoteLocation(view, dictionaryId, point)
+    if (this.getCurrentNoteContext()?.source !== source) return
+    return position?.headword
   }
 
   async createTextNote(excerpt: string): Promise<void> {
@@ -549,7 +553,9 @@ export class SelectionExplanationAction {
     params: Electron.ContextMenuParams
   ): Promise<void> {
     const context = this.getCurrentNoteContext()
-    if (!context) return
+    if (!context || context.view !== view) return
+    const resource = parseDictionaryEntryResourceUrl(params.srcURL)
+    if (resource && resource.dictionaryId !== context.dictionaryId) return
     try {
       const sourceTerm = await this.resolveNoteSourceTerm(context, params)
       if (!sourceTerm) return
@@ -557,6 +563,7 @@ export class SelectionExplanationAction {
       const png = image && (await convertDictionaryContextImageToPng(image))
       if (!png) throw new Error('无法读取词典图片')
       const relatedTerms = dictionaryNoteTerms(context.term, sourceTerm)
+      if (this.getCurrentNoteContext()?.source !== context.source) return
       await createDictionaryNoteWithImages(this.db, {
         relatedTerms,
         sourceDictionaryId: String(context.dictionaryId),
@@ -599,6 +606,7 @@ export class SelectionExplanationAction {
   private showContextMenu(view: WebContentsViewManager, params: Electron.ContextMenuParams): void {
     const window = this.currentWindow
     if (!window) return
+    const menuPage = currentNotePage(view)
     let items: Electron.MenuItemConstructorOptions[]
     if (params.hasImageContents) {
       items = [
@@ -624,7 +632,10 @@ export class SelectionExplanationAction {
         },
         {
           label: '摘抄',
-          click: () => void this.createImageNote(view, params)
+          click: () => {
+            if (menuPage && currentNotePage(view) === menuPage)
+              void this.createImageNote(view, params)
+          }
         }
       ]
     } else {
@@ -648,7 +659,12 @@ export class SelectionExplanationAction {
             void this.showExplanation(text, String(context.dictionaryId), undefined, false)
           }
         },
-        { label: '摘抄', click: () => void this.createTextNote(text) }
+        {
+          label: '摘抄',
+          click: () => {
+            if (menuPage && currentNotePage(view) === menuPage) void this.createTextNote(text)
+          }
+        }
       ]
     }
     const bounds = view.getBounds()
@@ -1189,7 +1205,7 @@ export class SelectionExplanationAction {
     view.webContents.on('dom-ready', handleDomReady)
 
     try {
-      await view.loadURL(url)
+      await loadDictionaryNotePage(view, url)
       showLoadedEntry()
     } finally {
       view.webContents.off('dom-ready', handleDomReady)

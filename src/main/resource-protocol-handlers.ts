@@ -19,6 +19,7 @@ import {
   parseUnscopedResourcePath,
   type DictionaryEntryLocation
 } from './dictionary-entry-url'
+import { registerDictionaryNoteRecords } from './lib/dictionary-note-source'
 import { createEntryDocument } from './entry-document'
 import {
   DICTIONARY_SESSION_PARTITION,
@@ -348,6 +349,7 @@ export class DictionaryResourceProtocolHandlers {
     }
     if (!entries.length) return textResponse('Entry not found', 404)
 
+    registerDictionaryNoteRecords(request, [{ dictionaryId, records: entries }])
     const isPreview = new URL(request.url).searchParams.get('preview') === '1'
     const response = stringResponse(
       request,
@@ -430,6 +432,7 @@ export class DictionaryResourceProtocolHandlers {
       return textResponse('Entries not found', 404)
     }
 
+    registerDictionaryNoteRecords(request, validEntries)
     return stringResponse(
       request,
       createEntryDocument(
