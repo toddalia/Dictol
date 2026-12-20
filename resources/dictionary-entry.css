@@ -11,13 +11,50 @@
   }
 }
 
-.dictol-entry-separator {
-  margin-top: 1.5em !important;
-  margin-bottom: 1.5em;
-  border: none;
-  background-color: #dedede;
-  height: 1;
+/* 同词头的相邻 Record 使用两端渐隐的细线。 */
+hr.dictol-entry-separator {
   clear: both;
+  box-sizing: border-box;
+  height: 1px;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(
+    to right,
+    transparent,
+    light-dark(#dedede, #505050) 20% 80%,
+    transparent
+  );
+}
+
+/* 不同词头之间为三个圆点留出 48px 的空隙。 */
+hr.dictol-entry-separator[data-headword-change] {
+  --divider-line: light-dark(#c8cbc7, #575b56);
+  display: grid;
+  place-items: center;
+  height: 4px;
+  margin: 12px 3%;
+  background: linear-gradient(
+      to right,
+      transparent,
+      var(--divider-line) calc(50% - 24px),
+      transparent calc(50% - 24px) calc(50% + 24px),
+      var(--divider-line) calc(50% + 24px),
+      transparent
+    )
+    center / 100% 1px no-repeat;
+}
+
+hr.dictol-entry-separator[data-headword-change]::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  color: light-dark(#98a293, #a4af9e);
+  background: currentColor;
+  box-shadow:
+    -12px 0,
+    12px 0;
 }
 
 /* 组合释义中的文档节点 */
