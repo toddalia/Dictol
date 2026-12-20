@@ -23,6 +23,7 @@ import { useQueryHistory } from '@/hooks/use-query-history'
 import { useSearchShortCut } from '@/hooks/use-search-shortcut'
 import { RIGHT_SIDEBAR_MAX_SIZE, selectCompactMode, useAppStore } from '@/stores/app-store'
 import { SearchHistory } from '@/components/SearchHistory'
+import { nextSearchIndex } from '@/lib/search-selection'
 import { isVisible } from '@/lib/utils'
 import { DICTIONARY_SEARCH_ERROR_MESSAGE } from '../../../shared/dictionary-search-error'
 
@@ -111,7 +112,7 @@ export const SearchPanel = (): React.JSX.Element => {
   const selectionKey = `${groupId}:${hasQuery ? 'results' : 'history'}:${normalizedQuery}:${hasQuery && pending}:${candidateCount}`
   const [selectionState, setSelectionState] = useState({ key: '', index: -1 })
   const explicitIndex = selectionState.key === selectionKey ? selectionState.index : -1
-  const defaultIndex = candidateCount > 0 ? 0 : -1
+  const defaultIndex = hasQuery && candidateCount > 0 ? 0 : -1
   const selectedCandidateIndex = explicitIndex >= 0 ? explicitIndex : defaultIndex
   const resultItemRefs = useRef<Array<HTMLLIElement | null>>([])
 
@@ -141,10 +142,15 @@ export const SearchPanel = (): React.JSX.Element => {
     [updateSelectedCandidateIndex]
   )
 
+  const updateQuery = (nextQuery: string): void => {
+    setSelectionState({ key: '', index: -1 })
+    setSearchQuery(nextQuery)
+  }
+
   const submitSearch = useCallback(async (): Promise<void> => {
     const version = ++submissionVersion.current
     if (!hasQuery) {
-      const historyItem = recentHistory[selectedCandidateIndex]
+      const historyItem = recentHistory[explicitIndex]
       if (!historyItem) return
       setSearchQuery(historyItem.term)
       await navigate(createSearchResultPath(historyItem.term))
@@ -179,7 +185,6 @@ export const SearchPanel = (): React.JSX.Element => {
     recentHistory,
     resolveSubmission,
     results,
-    selectedCandidateIndex,
     setSearchQuery
   ])
 
@@ -199,15 +204,15 @@ export const SearchPanel = (): React.JSX.Element => {
             aria-label="搜索单词"
             autoFocus={!displayInCompactMode}
             className="h-9 border-[var(--border-strong)] bg-card px-7 pr-14 shadow-none"
-            onChange={(event) => setSearchQuery(event.target.value)}
+            onChange={(event) => updateQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 if (candidateCount === 0) return
                 event.preventDefault()
                 const direction = event.key === 'ArrowDown' ? 1 : -1
-                updateSelectedCandidateIndex(
-                  (current) => (current + direction + candidateCount) % candidateCount
+                updateSelectedCandidateIndex((current) =>
+                  nextSearchIndex(current, direction, candidateCount)
                 )
                 return
               }
@@ -226,7 +231,7 @@ export const SearchPanel = (): React.JSX.Element => {
               aria-label="清空搜索"
               className="absolute right-7 top-1/2 size-6 -translate-y-1/2 rounded-md text-muted-foreground hover:text-foreground"
               onClick={() => {
-                setSearchQuery('')
+                updateQuery('')
                 searchInputRef.current?.focus()
               }}
               size="icon"

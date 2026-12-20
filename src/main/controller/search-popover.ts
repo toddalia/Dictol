@@ -201,9 +201,8 @@ function isSearchPopoverPayload(value: unknown): value is SearchPopoverPayload {
     typeof payload.searchPending !== 'boolean' ||
     typeof payload.selectedIndex !== 'number' ||
     !Number.isInteger(payload.selectedIndex) ||
-    (payload.items.length === 0
-      ? payload.selectedIndex !== -1
-      : payload.selectedIndex < 0 || payload.selectedIndex >= payload.items.length) ||
+    payload.selectedIndex < -1 ||
+    payload.selectedIndex >= payload.items.length ||
     (payload.status !== undefined &&
       payload.status !== 'loading' &&
       payload.status !== 'empty' &&

@@ -165,11 +165,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     async (submittedQuery: string): Promise<void> => {
       const version = ++submissionVersion.current
       const normalizedSubmittedQuery = submittedQuery.trim()
-      if (!normalizedSubmittedQuery) {
-        const firstHistoryItem = suggestions[0]
-        if (firstHistoryItem?.recent) openWord(firstHistoryItem.word)
-        return
-      }
+      if (!normalizedSubmittedQuery) return
 
       const firstCandidate =
         !searchPending && normalizedQuery === normalizedSubmittedQuery
@@ -266,7 +262,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     window.dictol.searchPopover.update(
       query,
       suggestions,
-      suggestions.length > 0 ? 0 : -1,
+      query.trim() && suggestions.length > 0 ? 0 : -1,
       searchPending,
       popoverStatus,
       isSearchError ? DICTIONARY_SEARCH_ERROR_MESSAGE : undefined,

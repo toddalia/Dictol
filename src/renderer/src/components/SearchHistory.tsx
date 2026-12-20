@@ -55,21 +55,17 @@ export function SearchHistory({
                 onClick={() => setSearchQuery(item.term)}
                 to={`/search/${encodeURIComponent(item.term)}`}
               >
-                {({ isActive }) => (
-                  <Button
-                    className={`h-auto w-full justify-start px-3 py-2.5 text-left ${
-                      selectedIndex === index
-                        ? 'bg-primary/10 font-medium text-primary ring-1 ring-inset ring-primary/20'
-                        : selectedIndex < 0 && isActive
-                          ? 'bg-primary/12 font-medium text-primary ring-1 ring-inset ring-primary/20'
-                          : 'text-foreground'
-                    }`}
-                    onPointerMove={() => onPointerMove(index)}
-                    variant="ghost"
-                  >
-                    <span className="min-w-0 truncate">{item.term}</span>
-                  </Button>
-                )}
+                <Button
+                  className={`h-auto w-full justify-start px-3 py-2.5 text-left ${
+                    selectedIndex === index
+                      ? 'bg-primary/10 font-medium text-primary ring-1 ring-inset ring-primary/20'
+                      : 'text-foreground'
+                  }`}
+                  onPointerMove={() => onPointerMove(index)}
+                  variant="ghost"
+                >
+                  <span className="min-w-0 truncate">{item.term}</span>
+                </Button>
               </NavLink>
             </li>
           ))}

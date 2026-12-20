@@ -4,6 +4,7 @@ import { Check, ChevronDown, LoaderCircle, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAppChrome } from '@/hooks/use-app-chrome'
+import { nextSearchIndex } from '@/lib/search-selection'
 import { cn } from '@/lib/utils'
 import {
   SEARCH_POPOVER_SUGGESTION_LIST_MAX_HEIGHT,
@@ -133,12 +134,12 @@ export function SearchPopoverApp(): React.JSX.Element {
   }
 
   const openSelectedItem = (): void => {
-    const item = payload.items[selectedIndex]
-    if (canSelect && item && (explicitIndex >= 0 || (!query.trim() && item.recent))) {
+    const item = payload.items[explicitIndex]
+    if (canSelect && item) {
       window.dictolSearchPopover.select(item.word)
       return
     }
-    window.dictolSearchPopover.submit(query)
+    if (query.trim()) window.dictolSearchPopover.submit(query)
   }
 
   const selectedScope = payload.scopes.find((scope) => scope.id === scopeId) ?? payload.scopes[0]!
@@ -175,10 +176,7 @@ export function SearchPopoverApp(): React.JSX.Element {
               if (!canSelect) return
               event.preventDefault()
               const direction = event.key === 'ArrowDown' ? 1 : -1
-              const nextIndex =
-                (Math.max(0, selectedIndex) + direction + payload.items.length) %
-                payload.items.length
-              setExplicitIndex(nextIndex)
+              setExplicitIndex(nextSearchIndex(selectedIndex, direction, payload.items.length))
               return
             }
             if (event.key === 'Enter') {
