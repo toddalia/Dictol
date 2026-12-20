@@ -124,6 +124,19 @@ test('an exact hit and distinct headwords survive together in the selected dicti
   )
 })
 
+test('a phrase query can resolve a phrasal verb headword', async () => {
+  const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
+  const indexes = [makeIndex(8, ['go on'])]
+  const resolve = async (query) => {
+    assert.equal(query, 'went on')
+    return ['go on']
+  }
+  const result = await lookupDictionaryHeadwords(indexes, 'went on', resolve)
+  assert.equal(result.word, 'went on')
+  assert.deepEqual([...result.dictionaries], [[8, { exact: false, headwords: ['go on'] }]])
+  assert.equal(await lookupDictionaryHeadwords(indexes, 'went on!', assert.fail), null)
+})
+
 test('a lookup by form preserves the query and every actual headword', async () => {
   const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
   const result = await lookupDictionaryHeadwords(

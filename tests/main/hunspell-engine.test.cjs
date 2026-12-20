@@ -161,10 +161,11 @@ test('rule status, retries and enabled paths follow changes without loading conf
     workerPath
   )
   t.after(() => service.dispose())
-  const writeRules = () => add('plain', 'SET UTF-8\n', '1\nwent\tst:go\n')
+  const writeRules = () => add('plain', 'SET UTF-8\n', '2\nwent\tst:go\non\n')
   writeRules()
   const source = await service.add(path.join(directory, 'plain.aff'))
   assert.deepEqual(await service.getBaseForms('went'), ['go'])
+  assert.deepEqual(await service.getBaseForms('went on'), ['go on'])
   const loadsAfterFirst = loads
   assert.deepEqual(await service.getBaseForms('went'), ['go'])
   assert.equal(loads, loadsAfterFirst)
@@ -239,4 +240,24 @@ test('word-level CJK mappings stay ahead of character combinations', async (t) =
   assert.equal(forms[0], '復制')
   assert.ok(forms.includes('複製'))
   assert.ok(forms.includes('复製'))
+})
+
+test('reduces inflected phrases token by token, like a phrasal verb', async (t) => {
+  const { directory, add } = fixture(t)
+  add('english', 'SET UTF-8\n', '3\nwent\tst:go\ngo\non\n')
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'english.aff')))
+  assert.deepEqual(engine.getBaseForms('went on'), ['go on'])
+  assert.deepEqual(engine.getBaseForms('Went on'), ['go on'])
+  assert.deepEqual(engine.getBaseForms('walk on'), [])
+  assert.deepEqual(engine.getBaseForms('went on!'), [])
+  assert.deepEqual(engine.getBaseForms('went on and on and on and on'), [])
+})
+
+test('combines stems from several tokens of a phrase', async (t) => {
+  const { directory, add } = fixture(t)
+  add('english', 'SET UTF-8\n', '4\nwent\tst:go\nsaw\tst:see\non\nfoo\n')
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'english.aff')))
+  assert.deepEqual(engine.getBaseForms('went saw on'), ['went see on', 'go saw on', 'go see on'])
 })

@@ -1,4 +1,4 @@
-import { isHunspellWord, MAX_HUNSPELL_FORMS } from '../shared/hunspell'
+import { isHunspellQuery, MAX_HUNSPELL_FORMS } from '../shared/hunspell'
 import {
   DidxQueryService,
   exactMatchOrdinal,
@@ -31,7 +31,7 @@ async function lookupBaseForms(
   resolveBaseForms?: ResolveBaseForms,
   options?: DidxQueryOptions
 ): Promise<DictionaryDidxMatch[][]> {
-  if (!resolveBaseForms || !isHunspellWord(query)) return []
+  if (!resolveBaseForms || !isHunspellQuery(query)) return []
   const variants = distinctVariants(query, await resolveBaseForms(query))
   const matches: DictionaryDidxMatch[][] = []
   for (let i = 0; i < variants.length; i += FORM_BATCH_SIZE) {

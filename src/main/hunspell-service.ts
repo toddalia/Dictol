@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { isHunspellWord, type HunspellSourceSetting } from '../shared/hunspell'
+import { isHunspellQuery, type HunspellSourceSetting } from '../shared/hunspell'
 import type { AppConfigStore } from './app-config'
 import type { HunspellResponse, HunspellResult, HunspellWork } from './hunspell-worker-protocol'
 
@@ -83,7 +83,7 @@ export class HunspellService {
   }
 
   getBaseForms = async (word: string): Promise<string[]> => {
-    if (this.disposed || !isHunspellWord(word)) return []
+    if (this.disposed || !isHunspellQuery(word)) return []
     this.enabledPaths ??= this.config
       .load()
       .hunspell.filter((source) => source.enabled)
