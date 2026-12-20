@@ -202,3 +202,41 @@ test('resolves a Russian bundle without chaining direct mappings or removing let
   writeFileSync(bundle, JSON.stringify(manifest))
   await assert.rejects(readHunspellSource(bundle), /校验/)
 })
+
+test('combines CJK character mappings for words without whole-word entries', async (t) => {
+  const { directory, add } = fixture(t)
+  add(
+    'zh',
+    'SET UTF-8\nLANG zh\nFLAG long\n',
+    [
+      '9',
+      '闲 st:閒',
+      '閒 st:闲',
+      '适 st:適',
+      '电 st:電',
+      '脑 st:腦',
+      '发/Xx st:發',
+      '发/Xx st:髮',
+      '复/Xx st:復',
+      '复/Xx st:複'
+    ].join('\n') + '\n'
+  )
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
+  assert.deepEqual(engine.getBaseForms('闲适'), ['閒适', '闲適', '閒適'])
+  assert.deepEqual(engine.getBaseForms('电脑'), ['电腦', '電脑', '電腦'])
+  assert.deepEqual(engine.getBaseForms('发'), ['發', '髮'])
+  assert.ok(engine.getBaseForms('复').includes('復'))
+  assert.ok(engine.getBaseForms('复').includes('複'))
+})
+
+test('word-level CJK mappings stay ahead of character combinations', async (t) => {
+  const { directory, add } = fixture(t)
+  add('zh', 'SET UTF-8\nLANG zh\nFLAG long\n', '3\n复制 st:復制\n复/Xx st:複\n制 st:製\n')
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
+  const forms = engine.getBaseForms('复制')
+  assert.equal(forms[0], '復制')
+  assert.ok(forms.includes('複製'))
+  assert.ok(forms.includes('复製'))
+})

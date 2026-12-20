@@ -18,6 +18,8 @@ export type HunspellSource = {
 const BUNDLE_EXTENSION = '.bundle.json'
 const BUNDLE_FORMAT = 'goldendict-morphology-bundle'
 const MAX_STEM_DEPTH = 4
+const MAX_CHAR_VARIANT_COMBINATIONS = 4096
+const MAX_CHAR_VARIANT_WORD_LENGTH = 64
 
 export async function readHunspellSource(inputPath: string): Promise<HunspellSource> {
   const path = await realpath(inputPath)
@@ -261,6 +263,7 @@ export class HunspellLexicon {
       if (normalized !== word) preferred.add(normalized)
       for (const rule of rules) {
         for (const form of getRuleForms(rule, normalized, preferred)) derived.add(form)
+        for (const form of getCharVariantForms(rule, normalized)) derived.add(form)
       }
     }
     return [...new Set([...preferred, ...derived])].slice(0, MAX_HUNSPELL_FORMS)
@@ -295,6 +298,57 @@ function getRuleForms(rule: HunspellRule, word: string, preferred: Set<string>):
     frontier = next
   }
   return forms
+}
+
+// 中文等宽字符语言没有词形变化，Hunspell 表用 `字 st:变体` 记录繁简、异体和
+// 日本新字体的等价写法。整词 `st:` 优先，其余按替换字数从少到多组合。
+function getCharVariantForms(rule: HunspellRule, word: string): string[] {
+  const chars = Array.from(word)
+  if (chars.length < 2 || chars.length > MAX_CHAR_VARIANT_WORD_LENGTH) return []
+  if (!chars.some((char) => (char.codePointAt(0) ?? 0) >= 0x2e80)) return []
+
+  const candidatesPerChar: string[][] = []
+  let combinations = 0
+  for (const char of chars) {
+    const candidates = new Set<string>([char])
+    for (const stem of readStems(rule, char).stems) {
+      const candidate = stem.normalize('NFC').trim()
+      if (candidate && !candidate.includes(' ') && candidate.length <= MAX_HUNSPELL_WORD_LENGTH) {
+        candidates.add(candidate)
+      }
+    }
+    if (candidates.size > 1) {
+      combinations = combinations === 0 ? candidates.size : combinations * candidates.size
+      if (combinations > MAX_CHAR_VARIANT_COMBINATIONS) return []
+    }
+    candidatesPerChar.push([...candidates])
+  }
+  if (combinations === 0) return []
+
+  const costBySpelling = new Map<string, number>()
+  const buffer: string[] = []
+  const walk = (index: number, cost: number): void => {
+    if (index === chars.length) {
+      const spelling = buffer.join('')
+      if (spelling === word) return
+      const existing = costBySpelling.get(spelling)
+      if (existing === undefined || cost < existing) costBySpelling.set(spelling, cost)
+      return
+    }
+    for (const candidate of candidatesPerChar[index]) {
+      buffer.push(candidate)
+      walk(index + 1, cost + (candidate === chars[index] ? 0 : 1))
+      buffer.pop()
+    }
+  }
+  walk(0, 0)
+  return [...costBySpelling.entries()]
+    .sort(([leftWord, leftCost], [rightWord, rightCost]) => {
+      if (leftCost !== rightCost) return leftCost - rightCost
+      return leftWord < rightWord ? -1 : leftWord > rightWord ? 1 : 0
+    })
+    .map(([spelling]) => spelling)
+    .slice(0, MAX_HUNSPELL_FORMS)
 }
 
 function readStems(rule: HunspellRule, word: string): { stems: string[]; explicit: Set<string> } {
