@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import {
   CircleAlert,
-  CircleCheck,
   Clock3,
   Code2,
   ChevronDown,
@@ -337,14 +336,14 @@ export function DictionariesPage(): React.JSX.Element {
             <ul className="divide-y divide-border">
               {visibleDictionaries.map((dictionary) => {
                 const status = dictionaryStatus[dictionary.status]
-                const StatusIcon = status.icon
+                const StatusIcon = status?.icon
                 const isDeleting =
                   deleteDictionary.isPending && deleteDictionary.variables === dictionary.id
 
                 return (
                   <li
                     key={dictionary.id}
-                    className={`flex min-h-16 items-center gap-3 bg-card px-4 py-3 transition-[background-color,opacity] hover:bg-muted/40 ${
+                    className={`group/row flex min-h-16 items-center gap-3 bg-card px-4 py-3 transition-[background-color,opacity] hover:bg-muted/40 ${
                       !dictionary.enabled ? 'bg-muted/25' : ''
                     } ${draggedDictionaryId === dictionary.id ? 'opacity-45' : ''} ${
                       dropTarget?.id === dictionary.id
@@ -407,14 +406,16 @@ export function DictionariesPage(): React.JSX.Element {
                         <div className="flex items-center gap-2">
                           <p className="truncate text-sm font-medium">{dictionary.name}</p>
 
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}
-                          >
-                            <StatusIcon
-                              className={`size-3.5 ${dictionary.status === 'importing' ? 'animate-spin' : ''}`}
-                            />
-                            {status.label}
-                          </span>
+                          {status && StatusIcon && (
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}
+                            >
+                              <StatusIcon
+                                className={`size-3.5 ${dictionary.status === 'importing' ? 'animate-spin' : ''}`}
+                              />
+                              {status.label}
+                            </span>
+                          )}
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
                           <span className="shrink-0 rounded-full pr-3 py-0.5 text-xs text-muted-foreground">
@@ -437,7 +438,7 @@ export function DictionariesPage(): React.JSX.Element {
                     </div>
                     <Button
                       aria-label={`修改词典名称 ${dictionary.name}`}
-                      className="shrink-0 text-muted-foreground"
+                      className="shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
                       onClick={() => {
                         setRenameTarget({ id: dictionary.id, name: dictionary.name })
                       }}
@@ -1004,11 +1005,7 @@ const dictionaryStatus = {
     icon: LoaderCircle,
     className: 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
   },
-  ready: {
-    label: '已就绪',
-    icon: CircleCheck,
-    className: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-  },
+  ready: null,
   error: {
     label: '导入失败',
     icon: CircleAlert,
