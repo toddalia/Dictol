@@ -493,6 +493,22 @@ impl DidxIndex {
         }))
     }
 
+    /// Preserve query order and empty groups within one worker task.
+    #[napi(ts_return_type = "Promise<Array<Array<DidxMatch>>>")]
+    pub fn exact_batch(
+        &self,
+        queries: Vec<String>,
+        limit: Option<u32>,
+        cancel_token: Option<&DidxCancelToken>,
+    ) -> Result<AsyncTask<ExactBatchTask>> {
+        Ok(AsyncTask::new(ExactBatchTask {
+            index: self.index.get()?,
+            queries,
+            limit: limit.map(|n| n as usize),
+            cancel: cancel_token.map(DidxCancelToken::clone_flag),
+        }))
+    }
+
     #[napi(ts_return_type = "Promise<Array<DidxMatch>>")]
     pub fn loose(
         &self,
@@ -1268,6 +1284,37 @@ impl Task for QueryDidxTask {
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output.into_iter().map(Into::into).collect())
+    }
+}
+
+pub struct ExactBatchTask {
+    index: Arc<CoreDidxIndex>,
+    queries: Vec<String>,
+    limit: Option<usize>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Task for ExactBatchTask {
+    type Output = Vec<Vec<crate::IndexMatch>>;
+    type JsValue = Vec<Vec<DidxMatch>>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let cancel = self.cancel.as_deref();
+        self.queries
+            .iter()
+            .map(|query| {
+                self.index
+                    .exact_with_cancel(query, self.limit, cancel)
+                    .map_err(to_napi_error)
+            })
+            .collect()
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output
+            .into_iter()
+            .map(|group| group.into_iter().map(Into::into).collect())
+            .collect())
     }
 }
 

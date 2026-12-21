@@ -25,14 +25,21 @@ function distinctVariants(query: string, forms: string[]): string[] {
   return variants
 }
 
+async function resolveVariants(
+  query: string,
+  resolveBaseForms?: ResolveBaseForms
+): Promise<string[]> {
+  if (!resolveBaseForms || !isHunspellWord(query)) return []
+  return distinctVariants(query, await resolveBaseForms(query))
+}
+
 async function lookupBaseForms(
   service: DidxQueryService,
   query: string,
   resolveBaseForms?: ResolveBaseForms,
   options?: DidxQueryOptions
 ): Promise<DictionaryDidxMatch[][]> {
-  if (!resolveBaseForms || !isHunspellWord(query)) return []
-  const variants = distinctVariants(query, await resolveBaseForms(query))
+  const variants = await resolveVariants(query, resolveBaseForms)
   const matches: DictionaryDidxMatch[][] = []
   for (let i = 0; i < variants.length; i += FORM_BATCH_SIZE) {
     if (options?.signal?.aborted || options?.cancelToken?.isCancelled) return []
@@ -65,10 +72,8 @@ export async function lookupDictionaryHeadwords(
   dictionaries: Map<number, { exact: boolean; headwords?: string[] }>
 } | null> {
   const service = new DidxQueryService(indexes)
-  const [exact, related] = await Promise.all([
-    service.exact(query),
-    lookupBaseForms(service, query, resolveBaseForms)
-  ])
+  const variants = await resolveVariants(query, resolveBaseForms)
+  const [exact, ...related] = await service.exactBatch([query, ...variants])
   const matchesByDictionary = new Map<number, { keys: Map<bigint, string>; hasRelated: boolean }>()
 
   function addMatches(matches: DictionaryDidxMatch[], related: boolean): void {

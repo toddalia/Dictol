@@ -54,14 +54,15 @@ test('entry documents expose escaped Record headwords including LINK without Hun
       dictionaryIndexManager: {
         acquire: async () => ({
           index: {
-            exact: async (keyText) => [
-              {
-                keyText,
-                locator: Buffer.from(keyText),
-                normalizedKey: 'shared',
-                keyOrdinal: keyText === 'сталь' ? 1n : 2n
-              }
-            ]
+            exactBatch: async (words) =>
+              words.map((keyText) => [
+                {
+                  keyText,
+                  locator: Buffer.from(keyText),
+                  normalizedKey: 'shared',
+                  keyOrdinal: keyText === 'сталь' ? 1n : 2n
+                }
+              ])
           }
         })
       },
@@ -132,7 +133,12 @@ test('DIDX requests preserve word priority, sort each word and limit each separa
     go: Array.from({ length: 11 }, (_, i) => hit('go', 11 - i))
   }
   const { requests, isTruncated } = await collectRecordRequests(
-    { exact: async (word) => matches[word] ?? [] },
+    {
+      exactBatch: async (words) => {
+        assert.deepEqual(words, ['missing', 'went', 'go'])
+        return words.map((word) => matches[word] ?? [])
+      }
+    },
     ['missing', 'went', 'go']
   )
   assert.equal(isTruncated, true)

@@ -53,7 +53,10 @@ async function run() {
     dictionarySearchScope: { get: () => 1 },
     dictionaryIndexManager: {
       acquire: async () => ({
-        index: { exact: async (keyText) => [{ keyText, locator: Buffer.from(keyText) }] }
+        index: {
+          exactBatch: async (words) =>
+            words.map((keyText) => [{ keyText, locator: Buffer.from(keyText) }])
+        }
       })
     },
     mdictResourceManager: {

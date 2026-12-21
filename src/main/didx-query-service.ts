@@ -23,6 +23,11 @@ export interface DidxIndex {
     limit?: number | null,
     cancelToken?: DidxCancelTokenLike | null
   ): Promise<DidxMatch[]>
+  exactBatch(
+    queries: string[],
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[][]>
   loose(
     query: string,
     limit?: number | null,
@@ -124,6 +129,26 @@ export class DidxQueryService {
       (index) => index.exact(query, undefined, options?.cancelToken),
       isCancelled
     )
+  }
+
+  async exactBatch(queries: string[]): Promise<DictionaryDidxMatch[][]> {
+    const groups = await mapWithConcurrency(
+      this.dictionaries,
+      this.queryConcurrency,
+      async ({ dictionaryId, index }) => {
+        const matches = await index.exactBatch(queries)
+        return { dictionaryId, matches }
+      },
+      () => false
+    )
+    // 按查询词归组，保留词典顺序，原词始终在首组。
+    const results = queries.map((): DictionaryDidxMatch[] => [])
+    for (const { dictionaryId, matches } of groups) {
+      matches.forEach((group, i) => {
+        for (const match of group) results[i].push({ ...match, dictionaryId })
+      })
+    }
+    return results
   }
 
   async candidate(

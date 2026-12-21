@@ -81,6 +81,9 @@ async function loadModules() {
                     }
                     return new DidxIndex(indexPath, mdxPath);
                   }
+                  async exactBatch(queries) {
+                    return Promise.all(queries.map(query => this.exact(query)));
+                  }
                   async exact(query) {
                     const words = getState().wordsByMdx.get(this.mdxPath) ?? [];
                     const lower = query.trim().toLowerCase();

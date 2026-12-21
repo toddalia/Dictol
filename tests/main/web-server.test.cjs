@@ -56,6 +56,9 @@ async function loadModules() {
                   static async openForMdx(indexPath, mdxPath) {
                     return new DidxIndex(indexPath, mdxPath);
                   }
+                  async exactBatch(queries) {
+                    return Promise.all(queries.map(query => this.exact(query)));
+                  }
                   async exact(query) {
                     const dict = getState().dictionariesByMdx.get(this.mdxPath);
                     if (!dict) return [];
