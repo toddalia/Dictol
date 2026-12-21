@@ -155,8 +155,7 @@ async function setup(
     '../selection-window-behavior': {
       showSelectionWindowInactive: (window) => {
         window.visible = true
-      },
-      hideSelectionWindow: (window) => window.hide()
+      }
     },
     '../lib/selection-position': {
       toDisplayAnchor: () => ({ x: 10, y: 20 }),
@@ -177,8 +176,7 @@ async function setup(
         createCursorAnchor: () => ({ centerX: 400, top: 250, bottom: 250, gap: 16, posLevel: 0 })
       },
       '../selection-window-behavior': {
-        showSelectionWindowInactive: (window) => window.showInactive(),
-        hideSelectionWindow: (window) => window?.hide()
+        showSelectionWindowInactive: (window) => window.showInactive()
       },
       ...explanationMocks
     }
@@ -216,6 +214,16 @@ async function setup(
     contextCaptures
   }
 }
+
+test('darwin: dismissing the native toolbar preserves other windows’ focusability', async () => {
+  const { toolbar, select, show, windows } = await setup('darwin')
+  select()
+  const window = windows[0]
+  show(window)
+  assert.equal(window.isVisible(), true)
+  toolbar.hideToolbar()
+  assert.equal(window.isVisible(), false)
+})
 
 test('win32: toolbar accepts mouse input only while visually shown', async () => {
   const { toolbar, select, show, windows } = await setup('win32')
@@ -644,8 +652,7 @@ for (const platform of ['darwin', 'win32']) {
       ),
       '../output-path': { resolveRendererUrl: () => 'about:blank' },
       '../selection-window-behavior': {
-        showSelectionWindowInactive: (target) => target.showInactive(),
-        hideSelectionWindow: (target) => target.hide()
+        showSelectionWindowInactive: (target) => target.showInactive()
       }
     })
     toolbar.translation = new TranslationActions(runtime)
@@ -679,6 +686,20 @@ for (const platform of ['darwin', 'win32']) {
     toolbar.translation.togglePin()
     hook.emit('mouse-down', { x: 500, y: 500 })
     assert.equal(translation.isVisible(), false)
+
+    const cancelled = []
+    runtime.translationService.cancel = (id) => cancelled.push(id)
+    toolbar.translation.showSelection('another text', { x: 200, y: 10 })
+    toolbar.translation.togglePin()
+    toolbar.translation.trackPopupRequest('pending')
+    translation.webContents.emit(
+      'before-input-event',
+      { preventDefault: () => {} },
+      { type: 'keyDown', key: 'Escape' }
+    )
+    assert.equal(translation.isVisible(), false)
+    assert.deepEqual(cancelled, ['pending'])
+    assert.equal(toolbar.translation.togglePin(), true)
     assert.equal(running, true)
     assert.equal(starts, 1)
     assert.equal(hook.listenerCount('mouse-wheel'), 0)

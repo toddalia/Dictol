@@ -35,7 +35,7 @@ import {
 } from '../dictionary-entry-url'
 import { resolveEntryLinkWithAnchor } from '../resolve-entry-link'
 import { resolveRendererUrl } from '../output-path'
-import { hideSelectionWindow, showSelectionWindowInactive } from '../selection-window-behavior'
+import { showSelectionWindowInactive } from '../selection-window-behavior'
 import type { OcrSelection } from '../ocr/ocr-text'
 import {
   containsPoint,
@@ -1366,7 +1366,7 @@ export class SelectionExplanationAction {
     this.runtime.windowManager.setSelectionExplanationSwitcherVisible(false)
     const window = this.currentWindow
     if (window?.isVisible()) {
-      hideSelectionWindow(window)
+      window.hide()
     } else {
       this.onVisibilityChange?.()
     }

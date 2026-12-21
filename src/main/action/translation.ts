@@ -9,7 +9,7 @@ import {
 import type { AppRuntime } from '../app-runtime'
 import { clamp, containsPoint, fitTranslationNearSelection } from '../lib/selection-position'
 import { resolveRendererUrl } from '../output-path'
-import { hideSelectionWindow, showSelectionWindowInactive } from '../selection-window-behavior'
+import { showSelectionWindowInactive } from '../selection-window-behavior'
 
 /** Coordinates text translation and the floating translation window. */
 export class TranslationActions {
@@ -100,7 +100,8 @@ export class TranslationActions {
   hide(): void {
     this.cancelPopupRequests()
     this.pinned = false
-    hideSelectionWindow(this.runtime.windowManager.selectionTranslationWindow)
+    const window = this.runtime.windowManager.selectionTranslationWindow
+    if (window && !window.isDestroyed()) window.hide()
     this.onVisibilityChange?.()
   }
 

@@ -25,7 +25,7 @@ import type {
   SelectionListener
 } from '../selection-hook-service'
 import { resolveRendererUrl } from '../output-path'
-import { hideSelectionWindow, showSelectionWindowInactive } from '../selection-window-behavior'
+import { showSelectionWindowInactive } from '../selection-window-behavior'
 import { NativeSelectionPanel } from '../native-selection-panel'
 import type { SelectionSurfaceWindow } from '../window-manager'
 import { BaseController } from './base-controller'
@@ -219,7 +219,7 @@ export class SelectionToolbarController extends BaseController {
     const word = this.currentCapture?.selection.text.trim()
     if (!word || word.length > SELECTION_EXPLANATION_MAX_WORD_LENGTH) return
 
-    this.hideToolbar({ activateMainWindow: true })
+    this.hideToolbar()
     this.runtime.lookupSelectionInMainWindow(word)
   }
 
@@ -532,7 +532,7 @@ export class SelectionToolbarController extends BaseController {
     return Boolean(window && window.webContents.id === event.sender.id)
   }
 
-  private hideToolbar(options: { activateMainWindow?: boolean } = {}): void {
+  private hideToolbar(): void {
     this.pendingToolbarCapture = undefined
     this.pendingToolbarRenderRequestId = undefined
     const window = this.currentToolbarWindow
@@ -543,8 +543,7 @@ export class SelectionToolbarController extends BaseController {
       window.setOpacity(0)
       this.handleToolbarHidden()
     } else if (window?.isVisible()) {
-      if (options.activateMainWindow) window.hide()
-      else hideSelectionWindow(window)
+      window.hide()
     } else {
       this.handleToolbarHidden()
     }

@@ -250,7 +250,6 @@ test('SelectionExplanation clears entry history and switches dictionaries on mou
       }
     },
     '../selection-window-behavior': {
-      hideSelectionWindow: () => {},
       showSelectionWindowInactive: () => {}
     },
     '../lib/selection-position': {

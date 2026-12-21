@@ -47,7 +47,6 @@ async function setup(platform = process.platform) {
       '../dictionary-entry-url': { createDictionaryEntryUrl: (id, word) => `${id}/${word}` },
       '@dictol/macos-native': { isNativeWindowVisible: (handle) => handle.visible },
       '../output-path': { resolveRendererUrl: (path) => path },
-      '../selection-window-behavior': { hideSelectionWindow: () => {} },
       '../lib/selection-position': {
         createCursorAnchor: () => ({}),
         createWordAnchor: (bounds) => bounds
@@ -72,7 +71,12 @@ async function setup(platform = process.platform) {
     ocr: { recognitionMode: 'fast' },
     tts: { autoPronounceOnLookup: false }
   }
-  const window = { webContents: { id: 1 }, isDestroyed: () => false, isVisible: () => true }
+  const window = {
+    webContents: { id: 1 },
+    isDestroyed: () => false,
+    isVisible: () => true,
+    hide() {}
+  }
   const view = {
     visible: false,
     webContents: new EventEmitter(),
@@ -155,6 +159,16 @@ async function setup(platform = process.platform) {
   }
 }
 
+test('macOS: opening in main hides the popup without suppressing main window focus', async () => {
+  const { action, runtime, lookup } = await setup('darwin')
+  const events = []
+  runtime.windowManager.selectionExplanationWindow.hide = () => events.push('hide')
+  runtime.lookupSelectionInMainWindow = (word, id) => events.push([word, id])
+  await lookup()
+  action.openInMainWindow()
+  assert.deepEqual(events, ['hide', ['world', '1']])
+})
+
 for (const platform of ['darwin', 'win32']) {
   test(`${platform}: only real hides reset explanation state and show refreshes subscriptions`, async () => {
     const { action, runtime } = await setup(platform)
@@ -198,7 +212,9 @@ for (const platform of ['darwin', 'win32']) {
     events.length = 0
     window.emit('show')
     assert.deepEqual(events, ['refresh'])
+    manager.selectionExplanationWindow.hide = () => events.push('hide')
     action.hideExplanation()
+    assert.equal(events.at(-1), 'hide')
     assert.equal(events.filter((event) => event === 'clear').length, 1)
   })
 }
