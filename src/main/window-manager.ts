@@ -417,11 +417,10 @@ export class WindowManager {
     this.ensureNativeAppearanceObserver()
     const updateViewBounds = (): void => {
       const [width, height] = window.getContentSize()
-      // Keep the native view below the renderer-owned divider instead of sharing its edge pixel.
       const viewTop =
         SELECTION_EXPLANATION_HEADER_HEIGHT +
         (this.selectionExplanationSwitcherVisible
-          ? SELECTION_EXPLANATION_DICTIONARY_SWITCHER_HEIGHT + 1
+          ? SELECTION_EXPLANATION_DICTIONARY_SWITCHER_HEIGHT
           : 0)
       const inset = this.selectionLiquidGlassEnabled ? 0 : 1
       view.setBounds({
