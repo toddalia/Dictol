@@ -71,6 +71,15 @@ export class WindowManager {
   )
   private readonly selectionLiquidGlassEnabled =
     process.platform === 'darwin' && isLiquidGlassSupported()
+  private readonly macSelectionPopupOptions = {
+    type: 'panel',
+    transparent: true,
+    ...(this.selectionLiquidGlassEnabled
+      ? {}
+      : this.selectionChromeMaterial === 'vibrancy'
+        ? { vibrancy: 'popover', visualEffectState: 'active' }
+        : { vibrancy: 'sidebar', visualEffectState: 'followWindow' })
+  } satisfies Electron.BrowserWindowConstructorOptions
   mainWindow: BrowserWindow | undefined
   dictionaryView: WebContentsViewManager | undefined
   aggregateDictionaryView: WebContentsViewManager | undefined
@@ -356,17 +365,7 @@ export class WindowManager {
       show: false,
       frame: false,
       ...(process.platform === 'darwin'
-        ? this.selectionLiquidGlassEnabled
-          ? {
-              type: 'panel' as const,
-              transparent: true
-            }
-          : {
-              type: 'panel' as const,
-              transparent: true,
-              vibrancy: 'sidebar' as const,
-              visualEffectState: 'followWindow' as const
-            }
+        ? this.macSelectionPopupOptions
         : this.selectionChromeMaterial === 'acrylic'
           ? { backgroundMaterial: 'acrylic' as const }
           : {}),
@@ -639,17 +638,7 @@ export class WindowManager {
       show: false,
       frame: false,
       ...(process.platform === 'darwin'
-        ? this.selectionLiquidGlassEnabled
-          ? {
-              type: 'panel' as const,
-              transparent: true
-            }
-          : {
-              type: 'panel' as const,
-              transparent: true,
-              vibrancy: 'sidebar' as const,
-              visualEffectState: 'followWindow' as const
-            }
+        ? this.macSelectionPopupOptions
         : this.selectionChromeMaterial === 'acrylic'
           ? { backgroundMaterial: 'acrylic' as const }
           : {}),

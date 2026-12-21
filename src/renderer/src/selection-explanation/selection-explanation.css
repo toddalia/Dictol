@@ -63,6 +63,7 @@ body,
   background: light-dark(rgb(255 255 255 / 48%), rgb(24 24 28 / 38%));
 }
 
+:root[data-chrome-material='vibrancy'] .selection-explanation-window > header,
 :root[data-chrome-material='glass'] .selection-explanation-window > header {
   border-bottom-color: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
@@ -75,15 +76,13 @@ body,
 }
 
 .selection-explanation-window[data-mode='ocr-ai'] {
-  --context-window-background: light-dark(var(--neutral-light-sidebar-background), #232323);
-  background: var(--context-window-background);
+  background: light-dark(var(--neutral-light-sidebar-background), #232323);
 }
 
-:root[data-chrome-material='vibrancy'] .selection-explanation-window[data-mode='ocr-ai'] {
-  background: color-mix(
-    in srgb,
-    var(--context-window-background) var(--window-chrome-opacity),
-    transparent
+:root[data-chrome-material='vibrancy'] .selection-explanation-window {
+  background: light-dark(
+    rgb(255 255 255 / 36%),
+    color-mix(in srgb, var(--sidebar-background) 24%, transparent)
   );
 }
 

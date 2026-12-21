@@ -10,6 +10,17 @@ body,
   background: var(--window-chrome-background);
 }
 
+:root[data-chrome-material='vibrancy'] .selection-translation-window {
+  background: light-dark(
+    rgb(255 255 255 / 36%),
+    color-mix(in srgb, var(--sidebar-background) 24%, transparent)
+  );
+}
+
+:root[data-chrome-material='vibrancy'] .selection-translation-window .bg-card {
+  background-color: color-mix(in srgb, var(--card) 65%, transparent);
+}
+
 :root[data-chrome-material='glass'] {
   --border: color-mix(in srgb, var(--foreground) 12%, transparent);
   --input: color-mix(in srgb, var(--foreground) 16%, transparent);
