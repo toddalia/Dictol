@@ -161,10 +161,11 @@ test('rule status, retries and enabled paths follow changes without loading conf
     workerPath
   )
   t.after(() => service.dispose())
-  const writeRules = () => add('plain', 'SET UTF-8\n', '1\nwent\tst:go\n')
+  const writeRules = () => add('plain', 'SET UTF-8\n', '2\nwent\tst:go\non\n')
   writeRules()
   const source = await service.add(path.join(directory, 'plain.aff'))
   assert.deepEqual(await service.getBaseForms('went'), ['go'])
+  assert.deepEqual(await service.getBaseForms('went on'), ['go on'])
   const loadsAfterFirst = loads
   assert.deepEqual(await service.getBaseForms('went'), ['go'])
   assert.equal(loads, loadsAfterFirst)
@@ -201,4 +202,76 @@ test('resolves a Russian bundle without chaining direct mappings or removing let
   members[0].aff_sha256 = '0'.repeat(64)
   writeFileSync(bundle, JSON.stringify(manifest))
   await assert.rejects(readHunspellSource(bundle), /校验/)
+})
+
+test('combines CJK character mappings for words without whole-word entries', async (t) => {
+  const { directory, add } = fixture(t)
+  add(
+    'zh',
+    'SET UTF-8\nLANG zh\nFLAG long\n',
+    [
+      '9',
+      '闲 st:閒',
+      '閒 st:闲',
+      '适 st:適',
+      '电 st:電',
+      '脑 st:腦',
+      '发/Xx st:發',
+      '发/Xx st:髮',
+      '复/Xx st:復',
+      '复/Xx st:複'
+    ].join('\n') + '\n'
+  )
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
+  assert.deepEqual(engine.getBaseForms('闲适'), ['閒適', '閒适', '闲適'])
+  assert.deepEqual(engine.getBaseForms('电脑'), ['電腦', '电腦', '電脑'])
+  assert.deepEqual(engine.getBaseForms('发'), ['發', '髮'])
+  assert.ok(engine.getBaseForms('复').includes('復'))
+  assert.ok(engine.getBaseForms('复').includes('複'))
+})
+
+test('word-level CJK mappings stay ahead of character combinations', async (t) => {
+  const { directory, add } = fixture(t)
+  add('zh', 'SET UTF-8\nLANG zh\nFLAG long\n', '3\n复制 st:復制\n复/Xx st:複\n制 st:製\n')
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
+  const forms = engine.getBaseForms('复制')
+  assert.equal(forms[0], '復制')
+  assert.ok(forms.includes('複製'))
+  assert.ok(forms.includes('复製'))
+})
+
+test('prefers full CJK variants and keeps more than sixteen combinations (发达国家)', async (t) => {
+  const { directory, add } = fixture(t)
+  add(
+    'zh',
+    'SET UTF-8\nLANG zh\nFLAG long\n',
+    '5\n发/Xx st:發\n发/Xx st:髮\n达 st:達\n国 st:國\n家 st:傢\n'
+  )
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'zh.aff')))
+  const forms = engine.getBaseForms('发达国家')
+  assert.equal(forms.length, 23)
+  assert.equal(forms.indexOf('發達國家'), 5)
+})
+
+test('reduces inflected phrases token by token, like a phrasal verb', async (t) => {
+  const { directory, add } = fixture(t)
+  add('english', 'SET UTF-8\n', '3\nwent\tst:go\ngo\non\n')
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'english.aff')))
+  assert.deepEqual(engine.getBaseForms('went on'), ['go on'])
+  assert.deepEqual(engine.getBaseForms('Went on'), ['go on'])
+  assert.deepEqual(engine.getBaseForms('walk on'), [])
+  assert.deepEqual(engine.getBaseForms('went on!'), [])
+  assert.deepEqual(engine.getBaseForms('went on and on and on and on'), [])
+})
+
+test('combines stems from several tokens of a phrase', async (t) => {
+  const { directory, add } = fixture(t)
+  add('english', 'SET UTF-8\n', '4\nwent\tst:go\nsaw\tst:see\non\nfoo\n')
+  const { readHunspellSource, HunspellLexicon } = loadEngine()
+  const engine = new HunspellLexicon(await readHunspellSource(path.join(directory, 'english.aff')))
+  assert.deepEqual(engine.getBaseForms('went saw on'), ['went see on', 'go saw on', 'go see on'])
 })

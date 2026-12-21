@@ -1,4 +1,4 @@
-import { isHunspellWord, MAX_HUNSPELL_FORMS } from '../shared/hunspell'
+import { isHunspellQuery, MAX_HUNSPELL_FORMS } from '../shared/hunspell'
 import {
   DidxQueryService,
   exactMatchOrdinal,
@@ -10,7 +10,7 @@ import {
 
 export type ResolveBaseForms = (query: string) => Promise<string[]>
 
-const FORM_BATCH_SIZE = 4
+const FORM_BATCH_SIZE = 32
 
 function distinctVariants(query: string, forms: string[]): string[] {
   const seen = new Set([query.normalize('NFC').toLowerCase()])
@@ -31,13 +31,13 @@ async function lookupBaseForms(
   resolveBaseForms?: ResolveBaseForms,
   options?: DidxQueryOptions
 ): Promise<DictionaryDidxMatch[][]> {
-  if (!resolveBaseForms || !isHunspellWord(query)) return []
+  if (!resolveBaseForms || !isHunspellQuery(query)) return []
   const variants = distinctVariants(query, await resolveBaseForms(query))
   const matches: DictionaryDidxMatch[][] = []
   for (let i = 0; i < variants.length; i += FORM_BATCH_SIZE) {
     if (options?.signal?.aborted || options?.cancelToken?.isCancelled) return []
     const batch = variants.slice(i, i + FORM_BATCH_SIZE)
-    const results = await Promise.all(batch.map((form) => service.exact(form, options)))
+    const results = await service.exactMany(batch, options)
     matches.push(...results.filter((group) => group.length))
   }
   return matches

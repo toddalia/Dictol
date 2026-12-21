@@ -23,6 +23,11 @@ export interface DidxIndex {
     limit?: number | null,
     cancelToken?: DidxCancelTokenLike | null
   ): Promise<DidxMatch[]>
+  exactMany(
+    queries: string[],
+    limit?: number | null,
+    cancelToken?: DidxCancelTokenLike | null
+  ): Promise<DidxMatch[][]>
   loose(
     query: string,
     limit?: number | null,
@@ -124,6 +129,40 @@ export class DidxQueryService {
       (index) => index.exact(query, undefined, options?.cancelToken),
       isCancelled
     )
+  }
+
+  async exactMany(
+    queries: readonly string[],
+    options?: DidxQueryOptions
+  ): Promise<DictionaryDidxMatch[][]> {
+    const empty = (): DictionaryDidxMatch[][] => queries.map(() => [])
+    if (queries.length === 0) return []
+    const isCancelled = createCancellationCheck(options)
+    if (isCancelled()) return empty()
+    const cancelToken = options?.cancelToken
+    const perDictionary = await mapWithConcurrency(
+      this.dictionaries,
+      this.queryConcurrency,
+      async ({ dictionaryId, index }) => {
+        if (isCancelled()) return empty()
+        try {
+          const lists =
+            typeof index.exactMany === 'function'
+              ? await index.exactMany([...queries], undefined, cancelToken)
+              : await Promise.all(
+                  queries.map((query) => index.exact(query, undefined, cancelToken))
+                )
+          if (isCancelled()) return empty()
+          return lists.map((matches) => matches.map((match) => ({ ...match, dictionaryId })))
+        } catch (error) {
+          if (isDidxCancelledError(error) || isCancelled()) return empty()
+          throw error
+        }
+      },
+      isCancelled
+    )
+    if (isCancelled()) return empty()
+    return queries.map((_, queryIndex) => perDictionary.flatMap((lists) => lists[queryIndex] ?? []))
   }
 
   async candidate(

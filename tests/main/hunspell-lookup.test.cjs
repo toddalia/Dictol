@@ -23,20 +23,24 @@ function load(entry) {
 }
 
 function makeIndex(dictionaryId, terms) {
+  const exact = async (query) => {
+    const keyText = terms.find((term) => term.toLowerCase() === query.toLowerCase())
+    return keyText
+      ? [
+          {
+            keyText,
+            keyOrdinal: BigInt(terms.indexOf(keyText)),
+            normalizedKey: keyText.toLowerCase()
+          }
+        ]
+      : []
+  }
   return {
     dictionaryId,
     index: {
-      exact: async (query) => {
-        const keyText = terms.find((term) => term.toLowerCase() === query.toLowerCase())
-        return keyText
-          ? [
-              {
-                keyText,
-                keyOrdinal: BigInt(terms.indexOf(keyText)),
-                normalizedKey: keyText.toLowerCase()
-              }
-            ]
-          : []
+      exact,
+      async exactMany(queries) {
+        return Promise.all(queries.map((query) => this.exact(query)))
       }
     }
   }
@@ -124,6 +128,19 @@ test('an exact hit and distinct headwords survive together in the selected dicti
   )
 })
 
+test('a phrase query can resolve a phrasal verb headword', async () => {
+  const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
+  const indexes = [makeIndex(8, ['go on'])]
+  const resolve = async (query) => {
+    assert.equal(query, 'went on')
+    return ['go on']
+  }
+  const result = await lookupDictionaryHeadwords(indexes, 'went on', resolve)
+  assert.equal(result.word, 'went on')
+  assert.deepEqual([...result.dictionaries], [[8, { exact: false, headwords: ['go on'] }]])
+  assert.equal(await lookupDictionaryHeadwords(indexes, 'went on!', assert.fail), null)
+})
+
 test('a lookup by form preserves the query and every actual headword', async () => {
   const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
   const result = await lookupDictionaryHeadwords(
@@ -153,6 +170,9 @@ test('case-sensitive analysis preserves the input and exact groups use record id
       const keys = ['германии', 'германий']
       const index = keys.indexOf(word.toLowerCase())
       return [{ keyText: keys[index], keyOrdinal: BigInt(index), normalizedKey: 'германии' }]
+    },
+    async exactMany(words) {
+      return Promise.all(words.map((word) => this.exact(word)))
     }
   }
   const result = await lookupDictionaryHeadwords(
@@ -168,21 +188,22 @@ test('case-sensitive analysis preserves the input and exact groups use record id
   assert.deepEqual(result.dictionaries.get(2).headwords, ['германии', 'германий'])
 })
 
-test('variants run in ordered batches of four and equivalent exact hits keep the first spelling', async () => {
+test('variants are queried in batches of 32, up to 64 forms, and equivalent exact hits keep the first spelling', async () => {
   const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
-  let inFlight = 0
-  let peak = 0
-  const forms = ['Straße', 'STRASSE', 'c', 'd', 'e', 'f']
+  const forms = ['Straße', 'STRASSE', ...Array.from({ length: 33 }, (_, i) => `w${i}`)]
+  const batches = []
+  const createMatch = (keyText) => ({ keyText, keyOrdinal: BigInt(forms.indexOf(keyText)) })
   const index = {
-    async exact(word) {
-      if (word === 'query') return []
-      peak = Math.max(peak, ++inFlight)
-      await new Promise((resolve) => setImmediate(resolve))
-      inFlight--
-      const createMatch = (keyText) => ({ keyText, keyOrdinal: BigInt(forms.indexOf(keyText)) })
-      if (word === 'Straße') return [createMatch(word), createMatch('STRASSE')]
-      if (word === 'STRASSE') return [createMatch(word), createMatch('Straße')]
-      return [createMatch(word)]
+    async exact() {
+      return []
+    },
+    async exactMany(queries) {
+      batches.push([...queries])
+      return queries.map((word) => {
+        if (word === 'Straße') return [createMatch(word), createMatch('STRASSE')]
+        if (word === 'STRASSE') return [createMatch(word), createMatch('Straße')]
+        return [createMatch(word)]
+      })
     }
   }
   const result = await lookupDictionaryHeadwords(
@@ -190,8 +211,14 @@ test('variants run in ordered batches of four and equivalent exact hits keep the
     'query',
     async () => forms
   )
-  assert.equal(peak, 4)
-  assert.deepEqual(result.dictionaries.get(2).headwords, ['Straße', 'c', 'd', 'e', 'f'])
+  assert.deepEqual(
+    batches.map((batch) => batch.length),
+    [32, 3]
+  )
+  const headwords = result.dictionaries.get(2).headwords
+  assert.equal(headwords[0], 'Straße')
+  assert.equal(headwords.includes('STRASSE'), false)
+  assert.equal(headwords.includes('w32'), true)
 })
 
 test('a single dictionary entry URL round-trips headwords and preserves the old exact URL', () => {

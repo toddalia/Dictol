@@ -4,7 +4,12 @@ import { open, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { Hunspell } from '@dictol/hunspell-native'
 import iconv from 'iconv-lite'
-import { isHunspellWord, MAX_HUNSPELL_FORMS, MAX_HUNSPELL_WORD_LENGTH } from '../shared/hunspell'
+import {
+  isHunspellPhrase,
+  isHunspellWord,
+  MAX_HUNSPELL_FORMS,
+  MAX_HUNSPELL_WORD_LENGTH
+} from '../shared/hunspell'
 
 type HunspellMember = { affPath: string; dicPath: string }
 
@@ -18,6 +23,9 @@ export type HunspellSource = {
 const BUNDLE_EXTENSION = '.bundle.json'
 const BUNDLE_FORMAT = 'goldendict-morphology-bundle'
 const MAX_STEM_DEPTH = 4
+const MAX_CHAR_VARIANT_COMBINATIONS = 4096
+const MAX_CHAR_VARIANT_WORD_LENGTH = 64
+const MAX_PHRASE_COMBINATIONS = 32
 
 export async function readHunspellSource(inputPath: string): Promise<HunspellSource> {
   const path = await realpath(inputPath)
@@ -253,7 +261,12 @@ export class HunspellLexicon {
   }
 
   static lookup(word: string, lexicons: readonly HunspellLexicon[]): string[] {
+    if (isHunspellPhrase(word)) return HunspellLexicon.lookupPhrase(word, lexicons)
     if (!isHunspellWord(word)) return []
+    return HunspellLexicon.lookupSingle(word, lexicons)
+  }
+
+  private static lookupSingle(word: string, lexicons: readonly HunspellLexicon[]): string[] {
     const preferred = new Set<string>()
     const derived = new Set<string>()
     for (const { source, rules } of lexicons) {
@@ -261,9 +274,57 @@ export class HunspellLexicon {
       if (normalized !== word) preferred.add(normalized)
       for (const rule of rules) {
         for (const form of getRuleForms(rule, normalized, preferred)) derived.add(form)
+        for (const form of getCharVariantForms(rule, normalized)) derived.add(form)
       }
     }
     return [...new Set([...preferred, ...derived])].slice(0, MAX_HUNSPELL_FORMS)
+  }
+
+  // Phrasal verbs are written apart in a sentence but stored together in the
+  // dictionary (`went on` -> `go on`). Hunspell only analyzes single words, so
+  // reduce each token and combine the results, keeping the original spelling in
+  // each position and bounding the product like the other search paths.
+  private static lookupPhrase(phrase: string, lexicons: readonly HunspellLexicon[]): string[] {
+    const tokens = phrase.normalize('NFC').trim().split(/\s+/)
+    const candidatesByToken = tokens.map((token) => {
+      const candidates = [token]
+      const seen = new Set([token.toLowerCase()])
+      for (const form of HunspellLexicon.lookupSingle(token, lexicons)) {
+        if (form.includes(' ') || form.length > MAX_HUNSPELL_WORD_LENGTH) continue
+        const key = form.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        candidates.push(form)
+      }
+      return candidates
+    })
+    if (candidatesByToken.every((candidates) => candidates.length === 1)) return []
+
+    const original = tokens.join(' ').toLowerCase()
+    const results = new Set<string>()
+    const buffer: string[] = []
+    let combinations = 0
+    let done = false
+    const walk = (index: number): void => {
+      if (done) return
+      if (index === tokens.length) {
+        if (++combinations > MAX_PHRASE_COMBINATIONS) {
+          done = true
+          return
+        }
+        const spelling = buffer.join(' ')
+        if (spelling.toLowerCase() !== original) results.add(spelling)
+        return
+      }
+      for (const candidate of candidatesByToken[index]) {
+        buffer.push(candidate)
+        walk(index + 1)
+        buffer.pop()
+        if (done) return
+      }
+    }
+    walk(0)
+    return [...results].slice(0, MAX_HUNSPELL_FORMS)
   }
 }
 
@@ -295,6 +356,58 @@ function getRuleForms(rule: HunspellRule, word: string, preferred: Set<string>):
     frontier = next
   }
   return forms
+}
+
+// 中文等宽字符语言没有词形变化，Hunspell 表用 `字 st:变体` 记录繁简、异体和
+// 日本新字体的等价写法。整词 `st:` 优先，其余按替换字数从多到少组合，
+// 优先给出全简体/全繁体这类词典实际立目的写法，减少长词在候选上限下丢失。
+function getCharVariantForms(rule: HunspellRule, word: string): string[] {
+  const chars = Array.from(word)
+  if (chars.length < 2 || chars.length > MAX_CHAR_VARIANT_WORD_LENGTH) return []
+  if (!chars.some((char) => (char.codePointAt(0) ?? 0) >= 0x2e80)) return []
+
+  const candidatesPerChar: string[][] = []
+  let combinations = 0
+  for (const char of chars) {
+    const candidates = new Set<string>([char])
+    for (const stem of readStems(rule, char).stems) {
+      const candidate = stem.normalize('NFC').trim()
+      if (candidate && !candidate.includes(' ') && candidate.length <= MAX_HUNSPELL_WORD_LENGTH) {
+        candidates.add(candidate)
+      }
+    }
+    if (candidates.size > 1) {
+      combinations = combinations === 0 ? candidates.size : combinations * candidates.size
+      if (combinations > MAX_CHAR_VARIANT_COMBINATIONS) return []
+    }
+    candidatesPerChar.push([...candidates])
+  }
+  if (combinations === 0) return []
+
+  const costBySpelling = new Map<string, number>()
+  const buffer: string[] = []
+  const walk = (index: number, cost: number): void => {
+    if (index === chars.length) {
+      const spelling = buffer.join('')
+      if (spelling === word) return
+      const existing = costBySpelling.get(spelling)
+      if (existing === undefined || cost < existing) costBySpelling.set(spelling, cost)
+      return
+    }
+    for (const candidate of candidatesPerChar[index]) {
+      buffer.push(candidate)
+      walk(index + 1, cost + (candidate === chars[index] ? 0 : 1))
+      buffer.pop()
+    }
+  }
+  walk(0, 0)
+  return [...costBySpelling.entries()]
+    .sort(([leftWord, leftCost], [rightWord, rightCost]) => {
+      if (leftCost !== rightCost) return rightCost - leftCost
+      return leftWord < rightWord ? -1 : leftWord > rightWord ? 1 : 0
+    })
+    .map(([spelling]) => spelling)
+    .slice(0, MAX_HUNSPELL_FORMS)
 }
 
 function readStems(rule: HunspellRule, word: string): { stems: string[]; explicit: Set<string> } {
