@@ -96,7 +96,7 @@ body#dictol-aggregate[data-layout='vertical'] {
   overflow: auto;
 }
 
-.dictol-dictionary-entry {
+.dictol-dictionary-section  .dictol-dictionary-entry {
   position: relative;
   isolation: isolate;
   transform: translateZ(0);
