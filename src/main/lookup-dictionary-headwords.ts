@@ -64,6 +64,12 @@ export async function searchDictionaryCandidates(
   return service.candidate(query, limit, options, related)
 }
 
+export type DictionaryHeadwordMatch = {
+  exact: boolean
+  headwords?: string[]
+  groups: DictionaryDidxMatch[][]
+}
+
 export async function lookupDictionaryHeadwords(
   indexes: readonly EnabledDidxIndex[],
   query: string,
@@ -71,12 +77,15 @@ export async function lookupDictionaryHeadwords(
 ): Promise<{
   word: string
   normalizedWord: string
-  dictionaries: Map<number, { exact: boolean; headwords?: string[] }>
+  dictionaries: Map<number, DictionaryHeadwordMatch>
 } | null> {
   const service = new DidxQueryService(indexes)
   const variants = await resolveVariants(query, resolveBaseForms)
   const [exact, ...related] = await service.exactBatch([query, ...variants])
-  const matchesByDictionary = new Map<number, { keys: Map<bigint, string>; hasRelated: boolean }>()
+  const matchesByDictionary = new Map<
+    number,
+    { keys: Map<bigint, DictionaryDidxMatch[]>; hasRelated: boolean }
+  >()
 
   function addMatches(matches: DictionaryDidxMatch[], related: boolean): void {
     for (const [id, group] of Map.groupBy(matches, (match) => match.dictionaryId)) {
@@ -87,7 +96,7 @@ export async function lookupDictionaryHeadwords(
       }
       const ordinal = exactMatchOrdinal(group)
       if (dictionary.keys.has(ordinal)) continue
-      dictionary.keys.set(ordinal, group[0].keyText)
+      dictionary.keys.set(ordinal, group)
       dictionary.hasRelated ||= related
     }
   }
@@ -102,13 +111,17 @@ export async function lookupDictionaryHeadwords(
     word: hasRelated ? query : (exact[0]?.keyText ?? query),
     normalizedWord: exact[0]?.normalizedKey ?? query.normalize('NFC').toLowerCase(),
     dictionaries: new Map(
-      [...matchesByDictionary].map(([id, { keys, hasRelated }]) => [
-        id,
-        {
-          exact: exactDictionaryIds.has(id),
-          ...(hasRelated ? { headwords: [...keys.values()] } : {})
-        }
-      ])
+      [...matchesByDictionary].map(([id, { keys, hasRelated }]) => {
+        const groups = [...keys.values()]
+        return [
+          id,
+          {
+            exact: exactDictionaryIds.has(id),
+            groups,
+            ...(hasRelated ? { headwords: groups.map((group) => group[0].keyText) } : {})
+          }
+        ]
+      })
     )
   }
 }

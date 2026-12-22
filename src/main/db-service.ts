@@ -53,6 +53,7 @@ import { createDictionaryAssetUrl } from './dictionary-entry-url'
 import {
   lookupDictionaryHeadwords,
   searchDictionaryCandidates,
+  type DictionaryHeadwordMatch,
   type ResolveBaseForms
 } from './lookup-dictionary-headwords'
 
@@ -1232,11 +1233,15 @@ export class DBService {
     )
   }
 
-  async lookupDictionaryEntryGroup(
+  async lookupDictionaryMatches(
     term: string,
     groupId?: number,
     onUnavailable?: (items: UnavailableDictionaryInfo[]) => void
-  ): Promise<DictionaryEntryGroup | null> {
+  ): Promise<{
+    word: string
+    normalizedWord: string
+    dictionaries: Array<{ dictionary: Dictionary; match: DictionaryHeadwordMatch }>
+  } | null> {
     const query = term.trim()
     if (!query) return null
 
@@ -1246,19 +1251,27 @@ export class DBService {
     const result = await lookupDictionaryHeadwords(indexes, query, this.resolveBaseForms)
     if (!result) return null
 
-    const matchedDictionaries = scopedDictionaries
-      .filter(({ id }) => result.dictionaries.has(id))
-      .sort(
-        (a, b) =>
-          Number(result.dictionaries.get(b.id)?.exact) -
-          Number(result.dictionaries.get(a.id)?.exact)
-      )
+    const dictionaries = scopedDictionaries
+      .flatMap((dictionary) => {
+        const match = result.dictionaries.get(dictionary.id)
+        return match ? [{ dictionary, match }] : []
+      })
+      .sort((a, b) => Number(b.match.exact) - Number(a.match.exact))
+    return { word: result.word, normalizedWord: result.normalizedWord, dictionaries }
+  }
+
+  async lookupDictionaryEntryGroup(
+    term: string,
+    groupId?: number,
+    onUnavailable?: (items: UnavailableDictionaryInfo[]) => void
+  ): Promise<DictionaryEntryGroup | null> {
+    const result = await this.lookupDictionaryMatches(term, groupId, onUnavailable)
+    if (!result) return null
     return {
       word: result.word,
       normalizedWord: result.normalizedWord,
       dictionaries: await Promise.all(
-        matchedDictionaries.map(async (dictionary) => {
-          const headwords = result.dictionaries.get(dictionary.id)?.headwords
+        result.dictionaries.map(async ({ dictionary, match: { headwords } }) => {
           return {
             dictionaryId: String(dictionary.id),
             dictionaryName: dictionary.name,

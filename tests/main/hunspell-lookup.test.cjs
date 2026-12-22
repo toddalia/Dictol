@@ -22,6 +22,10 @@ function load(entry) {
   return compiled.exports
 }
 
+function navigationMatches(result) {
+  return [...result.dictionaries].map(([id, { groups, ...metadata }]) => [id, metadata])
+}
+
 function makeIndex(dictionaryId, terms) {
   return {
     dictionaryId,
@@ -141,13 +145,10 @@ test('an exact hit and distinct headwords survive together in the selected dicti
   ])
   assert.equal(result.word, 'семью')
   assert.equal(result.normalizedWord, 'семью')
-  assert.deepEqual(
-    [...result.dictionaries],
-    [
-      [8, { exact: true, headwords: ['семью', 'семья'] }],
-      [2, { exact: false, headwords: ['семь', 'семья'] }]
-    ]
-  )
+  assert.deepEqual(navigationMatches(result), [
+    [8, { exact: true, headwords: ['семью', 'семья'] }],
+    [2, { exact: false, headwords: ['семь', 'семья'] }]
+  ])
 })
 
 test('a lookup by form preserves the query and every actual headword', async () => {
@@ -158,7 +159,9 @@ test('a lookup by form preserves the query and every actual headword', async () 
     async () => ['сталь', 'стать']
   )
   assert.equal(result.word, 'стали')
-  assert.deepEqual([...result.dictionaries], [[8, { exact: false, headwords: ['сталь', 'стать'] }]])
+  assert.deepEqual(navigationMatches(result), [
+    [8, { exact: false, headwords: ['сталь', 'стать'] }]
+  ])
 })
 
 test('the normal exact route keeps its match contract when no headword is added', async () => {
@@ -166,7 +169,7 @@ test('the normal exact route keeps its match contract when no headword is added'
   const indexes = [makeIndex(8, ['Python'])]
   const result = await lookupDictionaryHeadwords(indexes, 'python', async () => ['python'])
   assert.equal(result.word, 'Python')
-  assert.deepEqual([...result.dictionaries], [[8, { exact: true }]])
+  assert.deepEqual(navigationMatches(result), [[8, { exact: true }]])
   assert.equal(await lookupDictionaryHeadwords(indexes, 'unknown'), null)
 })
 
@@ -237,9 +240,9 @@ test('a single dictionary entry URL round-trips headwords and preserves the old 
   assert.equal(parseDictionaryEntryUrl(`${exact}&headword=`), null)
 })
 
-test('each dictionary receives one ordered batch per lookup stage', async () => {
+test('aggregate record requests reuse one ordered batch per dictionary', async () => {
   const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
-  const { collectRecordRequests } = load('src/main/dictionary-records.ts')
+  const { buildRecordRequests } = load('src/main/dictionary-records.ts')
   const words = ['leaves', 'leaf', 'leave']
   const indexes = Array.from({ length: 20 }, (_, dictionaryId) => {
     const calls = []
@@ -257,14 +260,40 @@ test('each dictionary receives one ordered batch per lookup stage', async () => 
     }
   })
   const result = await lookupDictionaryHeadwords(indexes, words[0], async () => words.slice(1))
-  for (const { dictionaryId, index, calls } of indexes) {
+  for (const { dictionaryId, calls } of indexes) {
+    const { groups } = result.dictionaries.get(dictionaryId)
+    const { requests } = buildRecordRequests(groups)
     assert.deepEqual(calls, [words])
-    const { headwords } = result.dictionaries.get(dictionaryId)
-    const { requests } = await collectRecordRequests(index, headwords)
-    assert.deepEqual(calls, [words, words])
+    assert.deepEqual(
+      requests.map((item) => item.locator[0]),
+      [0, 1, 2]
+    )
     assert.deepEqual(
       requests.map((item) => item.headword),
       words
     )
   }
+})
+
+test('aggregate preserves all records in MDX order without changing the preferred spelling', async () => {
+  const { lookupDictionaryHeadwords } = load('src/main/lookup-dictionary-headwords.ts')
+  const { buildRecordRequests } = load('src/main/dictionary-records.ts')
+  const matches = ['Go', 'go', 'go'].map((keyText, i) => ({
+    keyText,
+    normalizedKey: 'go',
+    keyOrdinal: BigInt(i),
+    locator: Buffer.from([i])
+  }))
+  const index = { exactBatch: async () => [[], [matches[1], matches[2], matches[0]]] }
+  const result = await lookupDictionaryHeadwords([{ dictionaryId: 1, index }], 'went', async () => [
+    'go'
+  ])
+  const { groups, headwords } = result.dictionaries.get(1)
+  const { requests } = buildRecordRequests(groups)
+  assert.deepEqual(
+    requests.map(({ locator }) => locator[0]),
+    [0, 1, 2]
+  )
+  assert.deepEqual(headwords, ['go'])
+  assert.equal(groups[0][0].keyText, 'go')
 })

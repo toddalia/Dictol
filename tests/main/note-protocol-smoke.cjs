@@ -45,8 +45,11 @@ async function run() {
   const runtime = {
     dbService: {
       getDictionary: async () => ({ name: 'Fixture', customCss: '' }),
-      lookupDictionaryEntryGroup: async () => ({
-        dictionaries: [{ dictionaryId: '8' }, { dictionaryId: '9' }]
+      lookupDictionaryMatches: async (term) => ({
+        dictionaries: [8, 9].map((id) => ({
+          dictionary: { id, name: 'Fixture', customCss: '' },
+          match: { groups: [[{ keyText: term, keyOrdinal: 0n, locator: Buffer.from(term) }]] }
+        }))
       })
     },
     appConfig: { load: () => ({ aggregateLayout: 'vertical' }) },
@@ -107,6 +110,7 @@ async function run() {
   await check(other, 8, 'go')
   await loadDictionaryNotePage(view, createDictionaryEntryUrl(8, 'alias'))
   await check(view, 8, 'go')
+  runtime.dictionaryIndexManager.acquire = assert.fail
   await loadDictionaryNotePage(view, createDictionaryAggregateUrl('went'))
   await check(view, undefined, 'go')
   await check(view, undefined, 'other')

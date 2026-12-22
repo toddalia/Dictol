@@ -641,6 +641,12 @@ test('DBService isolates broken dictionary indexes during search/lookup and repo
       reportedOnLookup.push(...items)
     })
     assert.ok(group)
+    assert.ok(!('groups' in group.dictionaries[0]))
+    const aggregate = await dbService.lookupDictionaryMatches('apple')
+    const [{ dictionary, match }] = aggregate.dictionaries
+    assert.equal(dictionary.id, 1)
+    assert.equal(match.groups[0][0].keyText, 'apple')
+    assert.ok(Buffer.isBuffer(match.groups[0][0].locator))
     assert.deepEqual(
       group.dictionaries.map((d) => d.dictionaryId),
       ['1']

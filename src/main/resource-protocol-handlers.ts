@@ -5,7 +5,11 @@ import { join } from 'node:path'
 
 import { getAppRunTime, type AppRuntime } from './app-runtime'
 import { DictionaryIndexInitializationError } from './dictionary-index-manager'
-import { collectRecordRequests } from './dictionary-records'
+import {
+  buildRecordRequests,
+  collectRecordRequests,
+  type RecordRequests
+} from './dictionary-records'
 import { MdictResourceError } from './mdict-resource-manager'
 import { readDictionaryNoteImage } from './service/dictionary-note-image'
 import type { DBService } from './db-service'
@@ -375,13 +379,19 @@ export class DictionaryResourceProtocolHandlers {
     words: readonly string[]
   ): Promise<DictionaryRecord[]> {
     const { index } = await this.runtime.dictionaryIndexManager.acquire(dictionaryId)
-    const { requests, isTruncated } = await collectRecordRequests(index, words)
+    return this.readEntryRecords(dictionaryId, await collectRecordRequests(index, words))
+  }
+
+  private readEntryRecords(
+    dictionaryId: number,
+    { requests, isTruncated }: RecordRequests
+  ): Promise<DictionaryRecord[]> {
     if (isTruncated) console.debug('[DictionaryEntry] record limit reached', { dictionaryId })
     return this.runtime.mdictResourceManager.readRecords(dictionaryId, requests)
   }
 
   private async loadAggregateEntryDocument(request: Request, term: string): Promise<Response> {
-    const group = await requireDBService(this.runtime).lookupDictionaryEntryGroup(
+    const group = await requireDBService(this.runtime).lookupDictionaryMatches(
       term,
       this.runtime.dictionarySearchScope.get(),
       (unavailable) => {
@@ -392,16 +402,17 @@ export class DictionaryResourceProtocolHandlers {
 
     let firstFailure: { dictionaryName: string; error: unknown } | undefined
     const entries = await Promise.all(
-      group.dictionaries.map(async ({ dictionaryId, dictionaryName, headwords }) => {
+      group.dictionaries.map(async ({ dictionary, match }) => {
+        const { id: dictionaryId, name: dictionaryName } = dictionary
         try {
-          const [dictionary, headwordEntries] = await Promise.all([
-            requireDBService(this.runtime).getDictionary(String(dictionaryId)),
-            this.readHeadwordEntries(Number(dictionaryId), headwords ?? [term])
-          ])
-          if (!dictionary || !headwordEntries.length) return null
+          const headwordEntries = await this.readEntryRecords(
+            dictionaryId,
+            buildRecordRequests(match.groups)
+          )
+          if (!headwordEntries.length) return null
           return {
-            dictionaryId: Number(dictionaryId),
-            dictionaryName: dictionary.name,
+            dictionaryId,
+            dictionaryName,
             records: headwordEntries,
             markHeadwords: true,
             customCss: dictionary.customCss
