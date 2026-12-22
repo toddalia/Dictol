@@ -105,7 +105,6 @@ export function exactMatchOrdinal(matches: readonly DidxMatch[]): bigint {
 }
 
 export type DidxCandidate = DictionaryDidxMatch & {
-  dictionaryIds: number[]
   isBaseForm?: boolean
 }
 
@@ -129,6 +128,25 @@ export class DidxQueryService {
       (index) => index.exact(query, undefined, options?.cancelToken),
       isCancelled
     )
+  }
+
+  async firstExact(
+    query: string,
+    options?: DidxQueryOptions
+  ): Promise<DictionaryDidxMatch | undefined> {
+    const isCancelled = createCancellationCheck(options)
+    try {
+      for (const { dictionaryId, index } of this.dictionaries) {
+        if (isCancelled()) return
+        const [match] = await index.exact(query, 1, options?.cancelToken)
+        if (isCancelled()) return
+        if (match) return { ...match, dictionaryId }
+      }
+      return undefined
+    } catch (error) {
+      if (isDidxCancelledError(error) || isCancelled()) return
+      throw error
+    }
   }
 
   async exactBatch(queries: string[]): Promise<DictionaryDidxMatch[][]> {
@@ -155,7 +173,7 @@ export class DidxQueryService {
     query: string,
     limit = DEFAULT_LIMIT,
     options?: DidxQueryOptions,
-    baseForms?: Promise<DictionaryDidxMatch[][]>
+    baseForms?: Promise<DictionaryDidxMatch[]>
   ): Promise<DidxCandidate[]> {
     limit = boundedLimit(limit)
     const isCancelled = createCancellationCheck(options)
@@ -195,14 +213,7 @@ export class DidxQueryService {
         continue
       }
       const candidateKey = match.keyText.toLowerCase()
-      const existing = grouped.get(candidateKey)
-      if (existing) {
-        if (!existing.dictionaryIds.includes(match.dictionaryId)) {
-          existing.dictionaryIds.push(match.dictionaryId)
-        }
-      } else {
-        grouped.set(candidateKey, { ...match, dictionaryIds: [match.dictionaryId] })
-      }
+      if (!grouped.has(candidateKey)) grouped.set(candidateKey, match)
     }
     return [...grouped.values()].slice(0, limit)
   }
@@ -267,7 +278,7 @@ export class DidxQueryService {
 function rankWithBaseForms(
   query: string,
   candidates: DidxCandidate[],
-  forms: DictionaryDidxMatch[][]
+  forms: DictionaryDidxMatch[]
 ): DidxCandidate[] {
   const original: DidxCandidate[] = []
   const phrases: DidxCandidate[] = []
@@ -282,11 +293,7 @@ function rankWithBaseForms(
     else if (candidate.matchKind === 'prefix') prefixes.push(candidate)
     else loose.push(candidate)
   }
-  const related = forms.map((matches) => ({
-    ...matches[0],
-    isBaseForm: true,
-    dictionaryIds: [...new Set(matches.map((match) => match.dictionaryId))]
-  }))
+  const related = forms.map((match) => ({ ...match, isBaseForm: true }))
   const ranked = new Map<string, DidxCandidate>()
   for (const candidate of [...original, ...related, ...phrases, ...prefixes, ...loose]) {
     const key = candidate.keyText.normalize('NFC').toLowerCase()

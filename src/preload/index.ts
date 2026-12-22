@@ -126,7 +126,6 @@ type DictionaryEntryGroup = {
 type DictionarySearchResult = {
   word: string
   normalizedWord: string
-  dictionaryIds: string[]
   isBaseForm?: boolean
 }
 

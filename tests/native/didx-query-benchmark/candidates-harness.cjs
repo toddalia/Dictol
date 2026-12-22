@@ -37,8 +37,7 @@ function displayResult(matches) {
   // Exactly the payload produced by DbService.searchDictionaryEntries.
   return matches.map((match) => ({
     word: match.keyText,
-    normalizedWord: match.normalizedKey,
-    dictionaryIds: match.dictionaryIds.map(String)
+    normalizedWord: match.normalizedKey
   }))
 }
 

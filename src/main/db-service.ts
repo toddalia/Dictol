@@ -140,7 +140,6 @@ export type DictionaryEntryMatch = {
 export type DictionarySearchResult = {
   word: string
   normalizedWord: string
-  dictionaryIds: string[]
   isBaseForm?: boolean
 }
 
@@ -1228,7 +1227,6 @@ export class DBService {
       matches.map((match) => ({
         word: match.keyText,
         normalizedWord: match.normalizedKey,
-        dictionaryIds: match.dictionaryIds.map(String),
         ...(match.isBaseForm ? { isBaseForm: true } : {})
       }))
     )

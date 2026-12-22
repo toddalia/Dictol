@@ -75,7 +75,7 @@ test('concurrent candidate searches and Enter submit queries in the same window 
       calls.push(call)
       await gate.promise
       if (signal?.aborted) return []
-      return [{ word: `${prefix}:${limit}`, normalizedWord: prefix, dictionaryIds: ['1'] }]
+      return [{ word: `${prefix}:${limit}`, normalizedWord: prefix }]
     }
   }
   const runtime = {

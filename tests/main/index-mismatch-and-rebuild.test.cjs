@@ -630,10 +630,10 @@ test('DBService isolates broken dictionary indexes during search/lookup and repo
     const candidates = await dbService.searchDictionaryEntries('ap', 10, undefined, (items) => {
       reportedOnSearch.push(...items)
     })
-    assert.deepEqual(
-      candidates.map((c) => c.word),
-      ['apple', 'apricot']
-    )
+    assert.deepEqual(candidates, [
+      { word: 'apple', normalizedWord: 'apple' },
+      { word: 'apricot', normalizedWord: 'apricot' }
+    ])
     assert.deepEqual(reportedOnSearch, [{ dictionaryId: 2, dictionaryName: 'Broken Dict' }])
 
     const reportedOnLookup = []

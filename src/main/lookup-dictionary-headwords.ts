@@ -38,14 +38,16 @@ async function lookupBaseForms(
   query: string,
   resolveBaseForms?: ResolveBaseForms,
   options?: DidxQueryOptions
-): Promise<DictionaryDidxMatch[][]> {
+): Promise<DictionaryDidxMatch[]> {
   const variants = await resolveVariants(query, resolveBaseForms)
-  const matches: DictionaryDidxMatch[][] = []
+  const matches: DictionaryDidxMatch[] = []
   for (let i = 0; i < variants.length; i += FORM_BATCH_SIZE) {
     if (options?.signal?.aborted || options?.cancelToken?.isCancelled) return []
     const batch = variants.slice(i, i + FORM_BATCH_SIZE)
-    const results = await Promise.all(batch.map((form) => service.exact(form, options)))
-    matches.push(...results.filter((group) => group.length))
+    const results = await Promise.all(batch.map((form) => service.firstExact(form, options)))
+    for (const match of results) {
+      if (match) matches.push(match)
+    }
   }
   return matches
 }

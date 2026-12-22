@@ -141,7 +141,7 @@ test('submitting a typed query prefers a related headword in the selected scope'
         },
         search: async (term, limit, groupId) => {
           calls.push(['search', term, limit, groupId])
-          return [{ word: 'словарь', normalizedWord: 'словарь', dictionaryIds: ['3'] }]
+          return [{ word: 'словарь', normalizedWord: 'словарь' }]
         }
       }
     }

@@ -84,10 +84,10 @@ function report(data) {
     '',
     '- Node：直接执行正式 DidxQueryService.candidate()，每词典 exact/loose/prefix 并发，所有词典合并为空时才全局 fuzzy；支持的通配符改走 wildcard。',
     '- Rust API：每本词典直接调用现有 DidxIndex.candidates(query, limit)，在单个 Rust 任务里依次执行 exact/loose/prefix、单词典排序去重及 fuzzy 补足。没有为通配符添加改道，也没有修改 Rust 算法。',
-    '- 多词典时，两边都用正式 queryEach 的 8 本词典并发上限；Rust API 返回后复用正式 mergeCandidates 全局排序、去重、截断及 dictionaryIds 聚合。这个适配是为了得到可比较的多词典候选列表。',
+    '- 多词典时，两边都用正式 queryEach 的 8 本词典并发上限；Rust API 返回后复用正式 mergeCandidates 全局排序、去重、截断。这个适配是为了得到可比较的多词典候选列表。',
     '- 双方使用同一 addon 中的生产解析器和绑定，分别持有独立打开的同一批索引；相同 UV_THREADPOOL_SIZE；每次请求交替先后执行，轮间轮换词序。没有新增 Rayon 调度。',
     '- 计时包含从 Node 调用到最终全局候选结果的全部处理，不含索引打开、预热、结果比较、Electron IPC/UI。OS 页缓存未清空。',
-    '- 完整相同：全部候选字段及顺序深比较；界面相同：实际 searchDictionaryEntries 返回的 word、normalizedWord、dictionaryIds 及顺序相同。',
+    '- 完整相同：全部候选字段及顺序深比较；界面相同：实际 searchDictionaryEntries 返回的 word、normalizedWord 及顺序相同。',
     '- 每次请求都比较，并检查每条路径自身结果在各次运行中保持不变。两种算法之间不一致会记录，不会被当成错误跳过或自动修正。',
     '',
     '## 汇总',
@@ -149,7 +149,6 @@ function report(data) {
       for (const change of c.changed.slice(0, 5)) {
         const summarize = (hit) => ({
           dictionaryId: hit.dictionaryId,
-          dictionaryIds: hit.dictionaryIds,
           matchKind: hit.matchKind,
           distance: hit.distance,
           keyOrdinal: String(hit.keyOrdinal),

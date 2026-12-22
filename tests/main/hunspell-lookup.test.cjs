@@ -64,15 +64,38 @@ test('candidates keep spelling, real base forms, whole-word phrases, prefixes an
     }))
   indexes[1].index.normalCandidates = async () => []
   const resolve = async () => ['went', 'go', 'GO', 'missing', 'walk']
+  const calls = []
+  for (const { dictionaryId, index } of indexes) {
+    const exact = index.exact
+    index.exact = async (query, limit) => {
+      assert.equal(limit, 1)
+      calls.push([dictionaryId, query])
+      return exact(query)
+    }
+  }
   const results = await searchDictionaryCandidates(indexes, 'went', 50, resolve)
   assert.deepEqual(
     results.map((m) => m.keyText),
     ['went', 'go', 'walk', 'went at', 'went by', 'wente', '-went']
   )
+  assert.ok(results.every((m) => !('dictionaryIds' in m)))
   assert.deepEqual(
-    results.filter((m) => m.isBaseForm).map((m) => m.dictionaryIds),
-    [[8, 2], [2]]
+    results.filter((m) => m.isBaseForm).map((m) => m.dictionaryId),
+    [8, 2]
   )
+  assert.deepEqual(
+    calls.filter(([, word]) => word === 'go'),
+    [[8, 'go']]
+  )
+  for (const term of ['walk', 'missing']) {
+    assert.deepEqual(
+      calls.filter(([, word]) => word === term),
+      [
+        [8, term],
+        [2, term]
+      ]
+    )
+  }
   assert.deepEqual(
     (await searchDictionaryCandidates(indexes, 'went', 1, resolve)).map((m) => m.keyText),
     ['went']

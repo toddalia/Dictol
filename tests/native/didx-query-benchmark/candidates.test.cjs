@@ -79,8 +79,7 @@ test('display comparison distinguishes source metadata from visible changes', ()
     locator: Buffer.from('first'),
     keyOrdinal: 0n,
     matchKind: 'exact',
-    dictionaryId: 1,
-    dictionaryIds: [1]
+    dictionaryId: 1
   }
   const comparison = compareResults([hit], [{ ...hit, locator: Buffer.from('second') }])
   assert.equal(comparison.fullEqual, false)
