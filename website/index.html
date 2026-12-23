@@ -12,86 +12,22 @@
     />
     <script defer src="./main.js"></script>
   </head>
-  <body>
+  <body id="top">
     <nav>
       <b><img alt="" width="44" src="./assets/icon.png" />Dictol</b><a href="#features">功能</a
       ><a href="https://github.com/toddalia/Dictol">GitHub ↗</a
       ><a href="https://github.com/toddalia/Dictol/releases/latest">下载</a>
     </nav>
     <main>
-      <section id="top">
-        <div class="intro">
-          <div class="tag">
-            <svg width="18" height="18" aria-hidden="true">
-              <use href="./assets/icons.svg#book-open"></use>
-            </svg>
-            macOS 与 Windows 桌面词典
-          </div>
-          <h1>读到哪里，<wbr />就查到<em>哪里。</em></h1>
-          <p>把常用的 MDX 词典放在一起。阅读时选中一个词，看释义，也看它在这句话里的意思。</p>
-          <a class="download" href="https://github.com/toddalia/Dictol/releases/latest"
-            ><svg width="19" height="19" aria-hidden="true">
-              <use href="./assets/icons.svg#download"></use>
-            </svg>
-            下载 Dictol</a
-          ><small>支持 MDX / MDD　·　AI 服务可选</small>
-        </div>
-      </section>
-      <div class="strip" id="features">
-        <a href="#library"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#library"></use></svg
-          >本地 MDX 聚合</a
-        ><a href="#layouts"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#columns-3"></use></svg
-          >多样布局</a
-        ><a href="#online"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#globe"></use></svg
-          >在线词典</a
-        ><a href="#translation"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#languages"></use></svg
-          >聚合翻译</a
-        ><a href="#ai"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#sparkles"></use></svg
-          >AI 侧边栏</a
-        ><a href="#context"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#scan-text"></use></svg
-          >划词弹窗</a
-        ><a href="#lan"
-          ><svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#wifi"></use></svg
-          >局域网共享</a
-        >
-      </div>
       <section class="library" id="library">
-        <div class="eyebrow">
-          <svg width="16" height="16" aria-hidden="true">
-            <use href="./assets/icons.svg#library"></use>
+        <div class="tag">
+          <svg width="18" height="18" aria-hidden="true">
+            <use href="./assets/icons.svg#book-open"></use>
           </svg>
-          本地 MDX 词典聚合
+          macOS 与 Windows 桌面词典
         </div>
-        <h2>查一次，读懂几本词典的解释。</h2>
-        <p>导入自己的 MDX 词典和配套 MDD 资源。想逐条细读、并排比较，或只看一本，换个布局就好。</p>
-        <div class="tools" id="layouts">
-          <button>
-            <svg width="16" height="16" aria-hidden="true">
-              <use href="./assets/icons.svg#rows-2"></use></svg
-            >竖向平铺</button
-          ><button>
-            <svg width="16" height="16" aria-hidden="true">
-              <use href="./assets/icons.svg#columns-2"></use></svg
-            >横向卡片</button
-          ><button>
-            <svg width="16" height="16" aria-hidden="true">
-              <use href="./assets/icons.svg#book"></use></svg
-            >单词典
-          </button>
-        </div>
+        <h1>本地词典，<em>多样布局</em></h1>
+        <small>支持 MDX / MDD　·　AI 服务可选</small>
         <div class="stage">
           <div class="app">
             <div class="bar">
@@ -163,7 +99,53 @@
           </div>
           <div class="caption">可切换布局、词典和展开状态。词典名称与词条内容为演示示例。</div>
         </div>
+        <div class="tools" id="layouts">
+          <button>
+            <svg width="16" height="16" aria-hidden="true">
+              <use href="./assets/icons.svg#rows-2"></use></svg
+            >竖向平铺</button
+          ><button>
+            <svg width="16" height="16" aria-hidden="true">
+              <use href="./assets/icons.svg#columns-2"></use></svg
+            >横向卡片</button
+          ><button>
+            <svg width="16" height="16" aria-hidden="true">
+              <use href="./assets/icons.svg#book"></use></svg
+            >单词典
+          </button>
+        </div>
       </section>
+      <div class="strip" id="features">
+        <a href="#library"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#library"></use></svg
+          >本地 MDX 聚合</a
+        ><a href="#layouts"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#columns-3"></use></svg
+          >多样布局</a
+        ><a href="#online"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#globe"></use></svg
+          >在线词典</a
+        ><a href="#ai"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#sparkles"></use></svg
+          >AI 侧边栏</a
+        ><a href="#context"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#scan-text"></use></svg
+          >划词弹窗</a
+        ><a href="#translation"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#languages"></use></svg
+          >聚合翻译</a
+        ><a href="#lan"
+          ><svg width="16" height="16" aria-hidden="true">
+            <use href="./assets/icons.svg#wifi"></use></svg
+          >局域网共享</a
+        >
+      </div>
       <section class="feature reverse" id="online">
         <div>
           <div class="eyebrow">
@@ -200,92 +182,6 @@
           </svg>
         </button>
       </dialog>
-      <section class="feature" id="translation">
-        <div>
-          <div class="eyebrow">
-            <svg width="16" height="16" aria-hidden="true">
-              <use href="./assets/icons.svg#languages"></use>
-            </svg>
-            聚合翻译
-          </div>
-          <h2>同一句话，<br />换几种译法读读。</h2>
-          <p>
-            选中一段文字，或框选图片里的句子。在翻译浮窗里对照已启用服务的结果，挑出最贴近原意的表达。
-          </p>
-        </div>
-        <figure>
-          <div class="work">
-            <div class="mini">
-              <svg width="16" height="16" aria-hidden="true">
-                <use href="./assets/icons.svg#languages"></use></svg
-              ><b>翻译</b
-              ><svg width="16" height="16" aria-hidden="true">
-                <use href="./assets/icons.svg#pin"></use></svg
-              ><svg width="16" height="16" aria-hidden="true">
-                <use href="./assets/icons.svg#x"></use>
-              </svg>
-            </div>
-            <div class="box">
-              <div class="mini">
-                源语言 <span>自动检测 ⌄</span
-                ><svg width="13" height="13" aria-hidden="true">
-                  <use href="./assets/icons.svg#arrow-left-right"></use></svg
-                >目标语言 <span>中文 ⌄</span
-                ><button style="margin-left: auto" aria-label="折叠原文">
-                  <svg width="16" height="16" aria-hidden="true">
-                    <use href="./assets/icons.svg#chevron-up"></use>
-                  </svg>
-                </button>
-              </div>
-              <div id="source">
-                <p></p>
-                <div class="actions">
-                  <svg width="16" height="16" aria-hidden="true">
-                    <use href="./assets/icons.svg#copy"></use></svg
-                  ><svg width="16" height="16" aria-hidden="true">
-                    <use href="./assets/icons.svg#text-wrap"></use></svg
-                  ><svg width="16" height="16" aria-hidden="true">
-                    <use href="./assets/icons.svg#volume-2"></use></svg
-                  ><b
-                    ><svg width="13" height="13" aria-hidden="true">
-                      <use href="./assets/icons.svg#languages"></use>
-                    </svg>
-                    翻译</b
-                  >
-                </div>
-              </div>
-            </div>
-            <div class="box">
-              <div class="mini">
-                <b>系统翻译</b
-                ><svg width="14" height="14" aria-hidden="true">
-                  <use href="./assets/icons.svg#copy"></use>
-                </svg>
-              </div>
-              <p></p>
-            </div>
-            <div class="box">
-              <div class="mini">
-                <b>Google 翻译</b
-                ><svg width="14" height="14" aria-hidden="true">
-                  <use href="./assets/icons.svg#copy"></use>
-                </svg>
-              </div>
-              <p></p>
-            </div>
-            <div class="box">
-              <div class="mini">
-                <b>Bing 翻译</b
-                ><svg width="14" height="14" aria-hidden="true">
-                  <use href="./assets/icons.svg#copy"></use>
-                </svg>
-              </div>
-              <p></p>
-            </div>
-          </div>
-          <figcaption>译文为演示文案，未调用在线服务</figcaption>
-        </figure>
-      </section>
       <section class="feature reverse" id="ai">
         <div>
           <div class="eyebrow">
@@ -378,6 +274,92 @@
           </div>
           <div class="hint">点击弹窗中的扫描图标，结合原句查词</div>
         </div>
+      </section>
+      <section class="feature" id="translation">
+        <div>
+          <div class="eyebrow">
+            <svg width="16" height="16" aria-hidden="true">
+              <use href="./assets/icons.svg#languages"></use>
+            </svg>
+            聚合翻译
+          </div>
+          <h2>同一句话，<br />换几种译法读读。</h2>
+          <p>
+            选中一段文字，或框选图片里的句子。在翻译浮窗里对照已启用服务的结果，挑出最贴近原意的表达。
+          </p>
+        </div>
+        <figure>
+          <div class="work">
+            <div class="mini">
+              <svg width="16" height="16" aria-hidden="true">
+                <use href="./assets/icons.svg#languages"></use></svg
+              ><b>翻译</b
+              ><svg width="16" height="16" aria-hidden="true">
+                <use href="./assets/icons.svg#pin"></use></svg
+              ><svg width="16" height="16" aria-hidden="true">
+                <use href="./assets/icons.svg#x"></use>
+              </svg>
+            </div>
+            <div class="box">
+              <div class="mini">
+                源语言 <span>自动检测 ⌄</span
+                ><svg width="13" height="13" aria-hidden="true">
+                  <use href="./assets/icons.svg#arrow-left-right"></use></svg
+                >目标语言 <span>中文 ⌄</span
+                ><button style="margin-left: auto" aria-label="折叠原文">
+                  <svg width="16" height="16" aria-hidden="true">
+                    <use href="./assets/icons.svg#chevron-up"></use>
+                  </svg>
+                </button>
+              </div>
+              <div id="source">
+                <p></p>
+                <div class="actions">
+                  <svg width="16" height="16" aria-hidden="true">
+                    <use href="./assets/icons.svg#copy"></use></svg
+                  ><svg width="16" height="16" aria-hidden="true">
+                    <use href="./assets/icons.svg#text-wrap"></use></svg
+                  ><svg width="16" height="16" aria-hidden="true">
+                    <use href="./assets/icons.svg#volume-2"></use></svg
+                  ><b
+                    ><svg width="13" height="13" aria-hidden="true">
+                      <use href="./assets/icons.svg#languages"></use>
+                    </svg>
+                    翻译</b
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="box">
+              <div class="mini">
+                <b>系统翻译</b
+                ><svg width="14" height="14" aria-hidden="true">
+                  <use href="./assets/icons.svg#copy"></use>
+                </svg>
+              </div>
+              <p></p>
+            </div>
+            <div class="box">
+              <div class="mini">
+                <b>Google 翻译</b
+                ><svg width="14" height="14" aria-hidden="true">
+                  <use href="./assets/icons.svg#copy"></use>
+                </svg>
+              </div>
+              <p></p>
+            </div>
+            <div class="box">
+              <div class="mini">
+                <b>Bing 翻译</b
+                ><svg width="14" height="14" aria-hidden="true">
+                  <use href="./assets/icons.svg#copy"></use>
+                </svg>
+              </div>
+              <p></p>
+            </div>
+          </div>
+          <figcaption>译文为演示文案，未调用在线服务</figcaption>
+        </figure>
       </section>
       <section class="feature reverse" id="lan">
         <div>

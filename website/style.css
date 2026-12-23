@@ -11,7 +11,6 @@ body {
     sans-serif;
 }
 nav,
-#top,
 footer {
   max-width: 1240px;
   width: 91%;
@@ -48,29 +47,15 @@ nav a:last-child {
   padding: 10px 21px;
   border-radius: 24px;
 }
-#top {
-  padding: 56px 0 86px;
-  gap: 4%;
-}
-.intro {
-  width: 39%;
-}
 h1 {
-  font-size: clamp(44px, 5.1vw, 74px);
+  font-size: clamp(30px, 4.4vw, 60px);
   letter-spacing: -0.055em;
   line-height: 1.17;
-  margin: 23px 0;
+  margin: 16px 0 20px;
 }
 em {
   color: #317459;
   font-style: normal;
-}
-.intro p {
-  font-size: 18px;
-  line-height: 1.85;
-  color: #58635f;
-  max-width: 20em;
-  margin: 0 0 32px;
 }
 .download {
   display: inline-flex;
@@ -90,7 +75,14 @@ small {
   margin-top: 15px;
   color: #64706d;
 }
+.library {
+  padding-top: clamp(18px, 3vw, 44px);
+}
+.library > small {
+  margin: 0 0 28px;
+}
 .tag {
+  justify-content: center;
   font-size: 14px;
   color: #317459;
   font-weight: 600;
@@ -262,20 +254,8 @@ footer {
   justify-content: space-between;
 }
 @media (max-width: 950px) {
-  #top {
-    flex-direction: column;
-    padding: 30px 0;
-    gap: 36px;
-  }
-  .demo,
-  .intro {
+  .demo {
     width: 100%;
-  }
-  .intro {
-    text-align: center;
-  }
-  .intro p {
-    margin: 0 auto 24px;
   }
   .tag {
     justify-content: center;
@@ -308,12 +288,6 @@ body {
 }
 nav a {
   white-space: nowrap;
-}
-#top {
-  padding-top: 44px;
-}
-.intro p {
-  max-width: 19em;
 }
 .download {
   transition: transform 0.2s;
@@ -385,7 +359,6 @@ nav a {
   width: min(91%, 1160px);
   margin: auto;
 }
-.library p,
 .feature p,
 .end p {
   color: #56655f;
@@ -393,16 +366,14 @@ nav a {
   font-size: 17px;
   margin: 0 auto 24px;
 }
-.library p {
-  max-width: 35em;
-}
 .tools {
   display: inline-flex;
   background: #f1f4f2;
   border-radius: 14px;
   padding: 5px;
   gap: 3px;
-  margin: 4px 0 28px;
+  margin: 24px 0 32px;
+  scroll-margin-top: min(75vh, 700px);
 }
 .tools button {
   border-radius: 10px;
@@ -560,12 +531,6 @@ footer b {
   nav a:first-of-type {
     display: none;
   }
-  .library h2 {
-    font-size: 27px;
-  }
-  .library p {
-    font-size: 16px;
-  }
   .end {
     padding: 38px 12px;
   }
@@ -601,10 +566,6 @@ footer b {
   html {
     scroll-behavior: auto;
   }
-}
-
-.intro {
-  width: 38%;
 }
 .demo {
   width: 58%;
@@ -939,13 +900,9 @@ footer b {
 .strip {
   margin-bottom: 78px;
 }
-.intro p {
-  max-width: 21em;
-}
 .library .caption {
   margin-bottom: 0;
 }
-.library h2,
 .feature h2 {
   letter-spacing: -0.05em;
 }
@@ -956,12 +913,8 @@ footer b {
   margin-left: auto;
 }
 @media (max-width: 950px) {
-  .intro,
   .demo {
     width: 100%;
-  }
-  .intro p {
-    margin-inline: auto;
   }
   .demo {
     max-width: 680px;
@@ -1042,17 +995,11 @@ footer b {
   .feature figcaption {
     font-size: 11px;
   }
-  .intro h1 {
-    font-size: 46px;
-  }
   .strip {
     margin-bottom: 56px;
   }
   .tools button {
     font-size: 12px;
-  }
-  .library h2 {
-    font-size: 26px;
   }
   .search {
     gap: 10px;
@@ -1060,21 +1007,6 @@ footer b {
   .window header button {
     width: 24px;
   }
-}
-#top {
-  justify-content: center;
-  text-align: center;
-  padding: clamp(44px, 6vw, 90px) 0;
-}
-#top .intro {
-  width: 100%;
-}
-#top .tag {
-  justify-content: center;
-}
-#top p {
-  margin: 0 auto 28px;
-  max-width: 31em;
 }
 #context {
   margin: 110px auto 0;
@@ -1102,13 +1034,6 @@ footer b {
     width: 100%;
     text-align: center;
     max-width: 32em;
-  }
-}
-@media (max-width: 600px) {
-  #top h1 {
-    font-size: clamp(34px, 10vw, 46px);
-    max-width: 6em;
-    margin-inline: auto;
   }
 }
 .feature#online figure {
