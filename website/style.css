@@ -1163,8 +1163,8 @@ a:focus-visible {
 
 #lan figure {
   display: grid;
-  grid-template-columns: 60% 38%;
-  gap: 2%;
+  grid-template-columns: 70% 27%;
+  gap: 3%;
   align-items: start;
   padding: 4% 2.5%;
   background: linear-gradient(140deg, #f8eee7, #f2dcda);
@@ -1172,16 +1172,47 @@ a:focus-visible {
 #lan .preview {
   border-radius: 3%;
   filter: drop-shadow(0 10px 12px #502a2526);
-  --offset: 11%;
+  --offset: 7%;
   --tilt: -3deg;
   transform: translateX(var(--offset)) rotate(0deg) scale(1);
   transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #lan .preview:last-child {
-  margin-top: 26%;
-  --offset: -18%;
+  position: relative;
+  margin-top: 57%;
+  padding: 3.5%;
+  border-radius: 15% / 7.2%;
+  background: #101113;
+  box-shadow:
+    0 0 0 1px #777679,
+    0 0 0 2px #302f32,
+    inset 0 0 0 1px #55565a;
+  --offset: -33%;
   --tilt: 3deg;
   z-index: 1;
+}
+#lan .preview:last-child img {
+  border-radius: 12.5% / 5.8%;
+}
+#lan .preview:last-child::before,
+#lan .preview:last-child::after {
+  content: '';
+  position: absolute;
+  background: #101113;
+  border-radius: 100px;
+}
+#lan .preview:last-child::before {
+  width: 28%;
+  height: 3.2%;
+  left: 36%;
+  top: 3%;
+}
+#lan .preview:last-child::after {
+  width: 2%;
+  height: 10%;
+  right: -1.8%;
+  top: 28%;
+  background: #414145;
 }
 #lan figure:has(:focus-visible) .preview {
   transform: translateX(0) rotate(var(--tilt)) scale(0.94);
