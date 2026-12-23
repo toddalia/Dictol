@@ -231,7 +231,7 @@ all('.inspect,.preview').forEach(
     (b.onclick = () => {
       const src = (b.matches('.preview') ? b : b.closest('section')).querySelector('img'),
         img = q('#imageDialog img')
-      img.src = src.src
+      img.src = src.dataset.full ?? src.src
       img.alt = src.alt
       imageDialog.showModal()
     })
