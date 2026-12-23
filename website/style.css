@@ -389,7 +389,6 @@ nav a {
   box-shadow: 0 2px 6px #0d45211a;
 }
 .stage {
-  background: linear-gradient(118deg, #e9f2ea, #d9eae1 52%, #e7f1ee);
   border-radius: 28px;
   position: relative;
   overflow: hidden;
@@ -700,7 +699,6 @@ footer b {
 }
 .stage {
   padding: 42px 6%;
-  background: linear-gradient(145deg, #edf4ee, #d4e9df);
   text-align: left;
 }
 .app,
@@ -713,6 +711,11 @@ footer b {
   overflow: hidden;
   background: #f6f6f4;
   color: #292b2a;
+}
+.library .app {
+  box-shadow:
+    0 22px 48px -14px #17232652,
+    0 6px 16px -4px #17232629;
 }
 .bar {
   padding: 9px 14px;
@@ -899,9 +902,6 @@ footer b {
 }
 .strip {
   margin-bottom: 78px;
-}
-.library .caption {
-  margin-bottom: 0;
 }
 .feature h2 {
   letter-spacing: -0.05em;
