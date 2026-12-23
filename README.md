@@ -146,3 +146,9 @@ npm run build:win       # 打包 Windows
     <td align="center"><img src="docs/screenshots/alipay.png" width="240" alt="支付宝收款二维码" /></td>
   </tr>
 </table>
+
+## 官网
+
+静态首页位于 `website/`，不依赖客户端构建。运行 `python3 -m http.server 8080 --bind 127.0.0.1 --directory website` 后打开 [本地预览](http://127.0.0.1:8080/)。图标使用同源 SVG，请通过 HTTP 预览。
+
+首次发布时，在仓库 Settings → Pages → Build and deployment 中选择 GitHub Actions。推送 `website/` 或 `.github/workflows/pages.yml` 的改动至 `main` 后自动发布，也可在 Actions 中选择 Dictol website，从 `main` 手动运行。下载按钮指向最新正式版，更新客户端无需重建官网。
