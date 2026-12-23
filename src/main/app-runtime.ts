@@ -62,8 +62,10 @@ export class AppRuntime {
   builtInLexicon: BuiltInLexiconService | undefined
   appConfig: AppConfigStore = new AppConfigStore()
   readonly hunspell = new HunspellService(this.appConfig)
-  webServerManager: WebServerManager = new WebServerManager(this.appConfig, () =>
-    this.resourceCache.getRootDirectory()
+  webServerManager: WebServerManager = new WebServerManager(
+    this.appConfig,
+    () => this.resourceCache.getRootDirectory(),
+    this.hunspell.getBaseForms
   )
   aiLookupService: AiLookupService = new AiLookupService(this.appConfig)
   translationService: TranslationService = new TranslationService(this.appConfig)

@@ -306,7 +306,7 @@
       true
     )
 
-    const expandAndLocateDictionary = (dictionaryId, behavior = 'smooth') => {
+    const expandAndLocateDictionary = (dictionaryId, behavior = 'instant') => {
       const numericId = Number(dictionaryId)
       if (!Number.isSafeInteger(numericId) || numericId <= 0) return
       const section = document.getElementById(`dictol-dictionary-section-${numericId}`)
@@ -317,11 +317,16 @@
       }
       requestAnimationFrame(() => {
         emitLayoutNow()
+        const measuredHeight = container
+          ? Math.ceil(container.getBoundingClientRect().height)
+          : document.documentElement.scrollHeight
+        const height = Math.max(120, measuredHeight)
         const top = Math.max(0, Math.round(section.getBoundingClientRect().top + window.scrollY))
         postToParent({
           type: 'scroll-target',
           dictionaryId: String(numericId),
           top,
+          height,
           behavior
         })
       })
@@ -335,7 +340,7 @@
         resetRunawayGuard()
         expandAndLocateDictionary(
           data.dictionaryId,
-          data.behavior === 'instant' ? 'instant' : 'smooth'
+          data.behavior === 'smooth' ? 'smooth' : 'instant'
         )
       } else if (data.type === 'dictol-web:set-viewport') {
         applyViewportHeight(data.height)

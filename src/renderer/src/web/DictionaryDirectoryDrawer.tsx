@@ -43,8 +43,25 @@ export function DictionaryDirectoryDrawer({
         </span>
       </Button>
 
-      <Drawer onOpenChange={onOpenChange} open={open} showSwipeHandle swipeDirection="down">
-        <DrawerContent className="mx-auto max-w-[540px] rounded-t-2xl border-t border-border bg-card shadow-2xl sm:border-x">
+      {open && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/15"
+          onClick={() => onOpenChange(false)}
+        />
+      )}
+
+      <Drawer
+        modal={false}
+        onOpenChange={onOpenChange}
+        open={open}
+        showSwipeHandle
+        swipeDirection="down"
+      >
+        <DrawerContent
+          className="mx-auto max-w-[540px] rounded-t-2xl border-t border-border bg-card shadow-2xl sm:border-x"
+          finalFocus={(closeType) => closeType === 'keyboard'}
+        >
           <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-[var(--border-strong)]" />
           <DrawerHeader className="flex flex-row items-center justify-between border-b border-border px-4 pb-3 pt-2">
             <div className="flex items-baseline gap-2">
@@ -80,8 +97,8 @@ export function DictionaryDirectoryDrawer({
                         : 'text-foreground hover:bg-[var(--surface-hover)] active:bg-[var(--surface-pressed)]'
                     }`}
                     onClick={() => {
-                      onSelectDictionary(dictionary.dictionaryId)
                       onOpenChange(false)
+                      onSelectDictionary(dictionary.dictionaryId)
                     }}
                     type="button"
                   >

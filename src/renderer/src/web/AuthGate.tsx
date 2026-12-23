@@ -5,7 +5,7 @@ import appIconUrl from '@/assets/icon_320x320.png'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { loginWithToken } from './api'
+import { useWebLogin } from './queries'
 
 type AuthGateProps = {
   onAuthenticated: () => void
@@ -14,27 +14,31 @@ type AuthGateProps = {
 export function AuthGate({ onAuthenticated }: AuthGateProps): React.JSX.Element {
   const [token, setToken] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const [errorMessage, setErrorMessage] = useState('')
+  const [validationError, setValidationError] = useState('')
+  const loginMutation = useWebLogin()
+
+  const submitting = loginMutation.isPending
+  const errorMessage =
+    validationError ||
+    (loginMutation.error
+      ? loginMutation.error instanceof Error && loginMutation.error.message
+        ? loginMutation.error.message
+        : '验证失败，请稍后重试。'
+      : '')
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const trimmed = token.trim()
     if (!trimmed) {
-      setErrorMessage('请输入访问密码。')
+      setValidationError('请输入访问密码。')
       return
     }
-    setSubmitting(true)
-    setErrorMessage('')
+    setValidationError('')
     try {
-      await loginWithToken(trimmed)
+      await loginMutation.mutateAsync(trimmed)
       onAuthenticated()
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error && error.message ? error.message : '验证失败，请稍后重试。'
-      )
-    } finally {
-      setSubmitting(false)
+    } catch {
+      // Error message is exposed through loginMutation.error
     }
   }
 
@@ -64,7 +68,8 @@ export function AuthGate({ onAuthenticated }: AuthGateProps): React.JSX.Element 
                 id="web-auth-token"
                 onChange={(event) => {
                   setToken(event.target.value)
-                  if (errorMessage) setErrorMessage('')
+                  if (validationError) setValidationError('')
+                  if (loginMutation.error) loginMutation.reset()
                 }}
                 placeholder="输入访问密码"
                 spellCheck={false}

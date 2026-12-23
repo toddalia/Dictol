@@ -1,11 +1,15 @@
 import { serve, type ServerType } from '@hono/node-server'
+import { randomUUID } from 'node:crypto'
 import { parentPort, workerData } from 'node:worker_threads'
 
+import type { ResolveBaseForms } from './lookup-dictionary-headwords'
 import {
   createWebDictionaryApp,
   type WebDictionaryAppHandle,
   type WebServerRuntimeConfig
 } from './web-server-app'
+
+const HUNSPELL_LOOKUP_TIMEOUT_MS = 5000
 
 export type WebServerWorkerData = {
   host: string
@@ -24,11 +28,13 @@ export type WebServerWorkerCommand =
   | { type: 'release-dictionary'; requestId: string; dictionaryId: number }
   | { type: 'suspend-dictionary'; requestId: string; dictionaryId: number }
   | { type: 'resume-dictionary'; requestId: string; dictionaryId: number }
+  | { type: 'hunspell-lookup-result'; requestId: string; forms: string[] }
   | { type: 'stop'; requestId: string }
 
 export type WebServerWorkerEvent =
   | { type: 'started'; host: string; port: number }
   | { type: 'ack'; requestId: string }
+  | { type: 'hunspell-lookup'; requestId: string; word: string }
   | { type: 'stopped'; requestId?: string }
   | { type: 'error'; message: string; code?: string }
 
@@ -36,6 +42,33 @@ const input = workerData as WebServerWorkerData
 let appHandle: WebDictionaryAppHandle | null = null
 let httpServer: ServerType | null = null
 let stopping = false
+const pendingHunspellLookups = new Map<string, (forms: string[]) => void>()
+
+const resolveBaseForms: ResolveBaseForms = (word) => {
+  if (stopping || !parentPort) return Promise.resolve([])
+  const requestId = randomUUID()
+  return new Promise<string[]>((resolve) => {
+    const settle = (forms: string[]): void => {
+      clearTimeout(timer)
+      pendingHunspellLookups.delete(requestId)
+      resolve(forms)
+    }
+    const timer = setTimeout(() => {
+      settle([])
+    }, HUNSPELL_LOOKUP_TIMEOUT_MS)
+
+    pendingHunspellLookups.set(requestId, settle)
+    try {
+      parentPort!.postMessage({
+        type: 'hunspell-lookup',
+        requestId,
+        word
+      } satisfies WebServerWorkerEvent)
+    } catch {
+      settle([])
+    }
+  })
+}
 
 async function start(): Promise<void> {
   appHandle = createWebDictionaryApp({
@@ -45,7 +78,8 @@ async function start(): Promise<void> {
     resourcesRoot: input.resourcesRoot,
     rendererRoot: input.rendererRoot,
     devRendererUrl: input.devRendererUrl,
-    initialConfig: input.initialConfig
+    initialConfig: input.initialConfig,
+    resolveBaseForms
   })
 
   await new Promise<void>((resolveReady, rejectReady) => {
@@ -87,6 +121,8 @@ async function start(): Promise<void> {
 async function shutdown(requestId?: string): Promise<void> {
   if (stopping) return
   stopping = true
+  for (const settle of [...pendingHunspellLookups.values()]) settle([])
+  pendingHunspellLookups.clear()
 
   try {
     if (httpServer) {
@@ -152,11 +188,17 @@ parentPort?.on('message', (message: WebServerWorkerCommand) => {
     return
   }
 
+  if (message.type === 'hunspell-lookup-result') {
+    pendingHunspellLookups.get(message.requestId)?.(message.forms)
+    return
+  }
+
   if (message.type === 'stop') {
     void shutdown(message.requestId)
   }
 })
 
+// web 服务启动入口
 void start().catch(async (error: unknown) => {
   const err = error as NodeJS.ErrnoException
   if (appHandle) {

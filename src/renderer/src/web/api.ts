@@ -11,6 +11,8 @@ export type WebInfoResponse = {
 export type WebSearchCandidate = {
   word: string
   normalizedWord: string
+  isBaseForm?: boolean
+  isFuzzy?: boolean
 }
 
 export type WebLookupMatch = {

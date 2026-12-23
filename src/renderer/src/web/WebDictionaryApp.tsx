@@ -1,19 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Clock, LoaderCircle, Search, X } from 'lucide-react'
 
 import appIconUrl from '@/assets/icon_320x320.png'
 import { Button } from '@/components/ui/button'
-import {
-  createAggregateIframeUrl,
-  getAuthStatus,
-  getWebInfo,
-  lookupTerm,
-  searchCandidates,
-  UnauthorizedError,
-  type WebInfoResponse,
-  type WebLookupEntry,
-  type WebSearchCandidate
-} from './api'
+import { createAggregateIframeUrl, UnauthorizedError } from './api'
 import { AuthGate } from './AuthGate'
 import { DictionaryDirectoryDrawer } from './DictionaryDirectoryDrawer'
 import {
@@ -22,6 +13,13 @@ import {
   recordLocalHistory,
   removeLocalHistoryItem
 } from './history'
+import {
+  useWebAuthStatus,
+  useWebInfo,
+  useWebLookup,
+  webQueryKeys,
+  type WebLookupResult
+} from './queries'
 import { SearchOverlay } from './SearchOverlay'
 
 type AuthState = 'checking' | 'required' | 'ready'
@@ -30,11 +28,6 @@ type SectionOffset = {
   dictionaryId: string
   top: number
 }
-
-type LookupResponse =
-  | { requestKey: string; status: 'found'; term: string; anchor?: string; entry: WebLookupEntry }
-  | { requestKey: string; status: 'not-found'; term: string; suggestions: WebSearchCandidate[] }
-  | { requestKey: string; status: 'error'; term: string; message: string }
 
 const DEFAULT_IFRAME_HEIGHT = 360
 
@@ -61,15 +54,13 @@ function writeQueryToLocation(
 }
 
 export function WebDictionaryApp(): React.JSX.Element {
-  const [authState, setAuthState] = useState<AuthState>('checking')
-  const [info, setInfo] = useState<WebInfoResponse | null>(null)
+  const queryClient = useQueryClient()
   const [history, setHistory] = useState<string[]>(() => readLocalHistory())
   const [activeTerm, setActiveTerm] = useState<string>(() => readQueryFromLocation().term)
   const [activeAnchor, setActiveAnchor] = useState<string | undefined>(
     () => readQueryFromLocation().anchor
   )
   const [reloadNonce, setReloadNonce] = useState(0)
-  const [lookupResponse, setLookupResponse] = useState<LookupResponse | null>(null)
   const [loadedIframeKey, setLoadedIframeKey] = useState<string | null>(null)
   const [iframeLayout, setIframeLayout] = useState<{
     requestKey: string
@@ -90,13 +81,49 @@ export function WebDictionaryApp(): React.JSX.Element {
 
   const headerRef = useRef<HTMLElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
-  const currentRequestKey = activeTerm ? `${activeTerm}#${activeAnchor ?? ''}@${reloadNonce}` : ''
+  const activeTermRef = useRef(activeTerm)
+
+  useEffect(() => {
+    activeTermRef.current = activeTerm
+  }, [activeTerm])
+
+  const authStatusQuery = useWebAuthStatus()
+  const authState: AuthState = authStatusQuery.isPending
+    ? 'checking'
+    : authStatusQuery.data?.authRequired && !authStatusQuery.data.authenticated
+      ? 'required'
+      : 'ready'
+  const infoQuery = useWebInfo(authState === 'ready')
+  const lookupQuery = useWebLookup(activeTerm, authState === 'ready')
+
+  const lookupResult = activeTerm && !lookupQuery.isError ? (lookupQuery.data ?? null) : null
+  const displayedTerm = lookupResult?.term ?? activeTerm
+  const displayedAnchor = displayedTerm === activeTerm ? activeAnchor : undefined
+  const displayedRequestKey = displayedTerm
+    ? `${displayedTerm}#${displayedAnchor ?? ''}@${reloadNonce}`
+    : ''
 
   const handleUnauthorized = useCallback(() => {
-    setAuthState('required')
+    queryClient.setQueryData(webQueryKeys.authStatus, {
+      authRequired: true,
+      authenticated: false
+    })
+    queryClient.removeQueries({ queryKey: webQueryKeys.info })
+    queryClient.removeQueries({ queryKey: ['web', 'search'] })
+    queryClient.removeQueries({ queryKey: ['web', 'lookup'] })
     setSearchSession((prev) => ({ ...prev, open: false }))
     setDrawerOpen(false)
-  }, [])
+  }, [queryClient])
+
+  const handleAuthenticated = useCallback(() => {
+    queryClient.setQueryData(webQueryKeys.authStatus, {
+      authRequired: true,
+      authenticated: true
+    })
+    void queryClient.invalidateQueries({ queryKey: webQueryKeys.info })
+    void queryClient.invalidateQueries({ queryKey: ['web', 'search'] })
+    void queryClient.invalidateQueries({ queryKey: ['web', 'lookup'] })
+  }, [queryClient])
 
   // Lock background page scroll only while full-screen search overlay is open
   useEffect(() => {
@@ -109,33 +136,25 @@ export function WebDictionaryApp(): React.JSX.Element {
   }, [searchSession.open])
 
   useEffect(() => {
-    let active = true
-    void getAuthStatus()
-      .then((status) => {
-        if (!active) return
-        setAuthState(status.authRequired && !status.authenticated ? 'required' : 'ready')
-      })
-      .catch(() => {
-        if (active) setAuthState('ready')
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  useEffect(() => {
-    if (authState !== 'ready') return
-    const controller = new AbortController()
-    void getWebInfo(controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) setInfo(data)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        if (error instanceof UnauthorizedError) handleUnauthorized()
-      })
-    return () => controller.abort()
-  }, [authState, handleUnauthorized])
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated') return
+      if (event.action.type === 'error' && event.action.error instanceof UnauthorizedError) {
+        handleUnauthorized()
+        return
+      }
+      if (
+        event.action.type === 'success' &&
+        event.query.queryKey[0] === 'web' &&
+        event.query.queryKey[1] === 'lookup' &&
+        event.query.queryKey[2] === activeTermRef.current
+      ) {
+        const result = event.query.state.data as WebLookupResult | undefined
+        if (result?.status === 'found') {
+          setHistory((current) => recordLocalHistory(current, result.entry.word))
+        }
+      }
+    })
+  }, [handleUnauthorized, queryClient])
 
   const openTerm = useCallback(
     (
@@ -154,13 +173,17 @@ export function WebDictionaryApp(): React.JSX.Element {
       }
       setActiveTerm(term)
       setActiveAnchor(options.anchor)
+      const cached = queryClient.getQueryData<WebLookupResult>(webQueryKeys.lookup(term))
+      if (cached?.status === 'found') {
+        setHistory((current) => recordLocalHistory(current, cached.entry.word))
+      }
       if (options.historyMode === 'none') {
         setReloadNonce((n) => n + 1)
       } else {
         writeQueryToLocation(term, options.anchor, options.historyMode ?? 'push')
       }
     },
-    []
+    [queryClient]
   )
 
   useEffect(() => {
@@ -180,51 +203,12 @@ export function WebDictionaryApp(): React.JSX.Element {
     document.title = activeTerm ? `${activeTerm} · Dictol` : 'Dictol 词典'
   }, [activeTerm])
 
-  useEffect(() => {
-    if (authState !== 'ready' || !activeTerm) return
-
-    const controller = new AbortController()
-    void lookupTerm(activeTerm, controller.signal)
-      .then(async (entry) => {
-        if (controller.signal.aborted) return
-        if (entry) {
-          setLookupResponse({
-            requestKey: currentRequestKey,
-            status: 'found',
-            term: activeTerm,
-            anchor: activeAnchor,
-            entry
-          })
-          setHistory((current) => recordLocalHistory(current, entry.word))
-          return
-        }
-        const suggestions = await searchCandidates(activeTerm, 12, controller.signal).catch(
-          () => []
-        )
-        if (controller.signal.aborted) return
-        setLookupResponse({
-          requestKey: currentRequestKey,
-          status: 'not-found',
-          term: activeTerm,
-          suggestions
-        })
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        if (error instanceof UnauthorizedError) {
-          handleUnauthorized()
-          return
-        }
-        setLookupResponse({
-          requestKey: currentRequestKey,
-          status: 'error',
-          term: activeTerm,
-          message: error instanceof Error ? error.message : '无法加载词条，请稍后重试。'
-        })
-      })
-
-    return () => controller.abort()
-  }, [activeAnchor, activeTerm, authState, currentRequestKey, handleUnauthorized])
+  const applyIframeHeight = useCallback((rawHeight: number): number => {
+    const nextHeight = Math.max(DEFAULT_IFRAME_HEIGHT, Math.ceil(rawHeight))
+    const iframe = iframeRef.current
+    if (iframe) iframe.style.height = `${nextHeight}px`
+    return nextHeight
+  }, [])
 
   const scrollWindowToIframeOffset = useCallback(
     (iframeLocalTop: number, behavior: ScrollBehavior = 'smooth') => {
@@ -261,6 +245,7 @@ export function WebDictionaryApp(): React.JSX.Element {
       }
 
       if (payload.type === 'layout' && typeof payload.height === 'number') {
+        const nextHeight = applyIframeHeight(payload.height)
         const sections: SectionOffset[] = Array.isArray(payload.sections)
           ? payload.sections.filter(
               (item): item is SectionOffset =>
@@ -271,23 +256,26 @@ export function WebDictionaryApp(): React.JSX.Element {
             )
           : []
         setIframeLayout({
-          requestKey: currentRequestKey,
-          height: Math.max(DEFAULT_IFRAME_HEIGHT, Math.ceil(payload.height)),
+          requestKey: displayedRequestKey,
+          height: nextHeight,
           sections
         })
         return
       }
 
       if (payload.type === 'scroll-target' && typeof payload.top === 'number') {
+        if (typeof payload.height === 'number') {
+          applyIframeHeight(payload.height)
+        }
         if (typeof payload.dictionaryId === 'string') {
           setActiveDictionaryState({
-            requestKey: currentRequestKey,
+            requestKey: displayedRequestKey,
             dictionaryId: payload.dictionaryId
           })
         }
         scrollWindowToIframeOffset(
           payload.top,
-          payload.behavior === 'instant' ? 'instant' : 'smooth'
+          payload.behavior === 'smooth' ? 'smooth' : 'instant'
         )
         return
       }
@@ -301,11 +289,11 @@ export function WebDictionaryApp(): React.JSX.Element {
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [currentRequestKey, openTerm, scrollWindowToIframeOffset])
+  }, [applyIframeHeight, displayedRequestKey, openTerm, scrollWindowToIframeOffset])
 
   // Sync active dictionary in Bottom Sheet drawer directly from outer window scroll
   useEffect(() => {
-    const sections = iframeLayout?.requestKey === currentRequestKey ? iframeLayout.sections : []
+    const sections = iframeLayout?.requestKey === displayedRequestKey ? iframeLayout.sections : []
     if (sections.length < 2) return
 
     const updateActive = (): void => {
@@ -324,9 +312,9 @@ export function WebDictionaryApp(): React.JSX.Element {
         }
       }
       setActiveDictionaryState((prev) =>
-        prev?.requestKey === currentRequestKey && prev.dictionaryId === currentId
+        prev?.requestKey === displayedRequestKey && prev.dictionaryId === currentId
           ? prev
-          : { requestKey: currentRequestKey, dictionaryId: currentId }
+          : { requestKey: displayedRequestKey, dictionaryId: currentId }
       )
     }
 
@@ -336,7 +324,7 @@ export function WebDictionaryApp(): React.JSX.Element {
       window.removeEventListener('scroll', updateActive)
       window.removeEventListener('resize', updateActive)
     }
-  }, [currentRequestKey, iframeLayout])
+  }, [displayedRequestKey, iframeLayout])
 
   const openSearchOverlay = (initial: string, selectText: boolean): void => {
     setDrawerOpen(false)
@@ -349,9 +337,9 @@ export function WebDictionaryApp(): React.JSX.Element {
   }
 
   const handleJumpToDictionary = (dictionaryId: string): void => {
-    setActiveDictionaryState({ requestKey: currentRequestKey, dictionaryId })
+    setActiveDictionaryState({ requestKey: displayedRequestKey, dictionaryId })
     iframeRef.current?.contentWindow?.postMessage(
-      { type: 'dictol-web:scroll-to-dictionary', dictionaryId, behavior: 'smooth' },
+      { type: 'dictol-web:scroll-to-dictionary', dictionaryId, behavior: 'instant' },
       window.location.origin
     )
   }
@@ -377,27 +365,35 @@ export function WebDictionaryApp(): React.JSX.Element {
   }
 
   if (authState === 'required') {
-    return <AuthGate onAuthenticated={() => setAuthState('ready')} />
+    return <AuthGate onAuthenticated={handleAuthenticated} />
   }
 
+  const info = infoQuery.data ?? null
   const scopeLabel = info
     ? info.groupName
       ? `${info.groupName} · ${info.dictionaryCount} 本词典`
       : `${info.dictionaryCount} 本词典`
     : ''
 
-  const currentLookup =
-    activeTerm && lookupResponse?.requestKey === currentRequestKey ? lookupResponse : null
-  const isLookupLoading = Boolean(activeTerm) && currentLookup === null
+  const isLookupLoading = Boolean(activeTerm) && lookupQuery.isFetching
+  const lookupError =
+    Boolean(activeTerm) &&
+    lookupQuery.isError &&
+    !lookupQuery.isFetching &&
+    !(lookupQuery.error instanceof UnauthorizedError)
+      ? lookupQuery.error instanceof Error
+        ? lookupQuery.error.message
+        : '无法加载词条，请稍后重试。'
+      : null
   const matchedDictionaries =
-    currentLookup?.status === 'found' ? currentLookup.entry.dictionaries : []
+    lookupResult?.status === 'found' ? lookupResult.entry.dictionaries : []
   const iframeKey =
-    currentLookup?.status === 'found' ? `${currentRequestKey}:${currentLookup.entry.word}` : ''
+    lookupResult?.status === 'found' ? `${displayedRequestKey}:${lookupResult.entry.word}` : ''
   const isIframeLoading = Boolean(iframeKey) && loadedIframeKey !== iframeKey
   const iframeHeight =
-    iframeLayout?.requestKey === currentRequestKey ? iframeLayout.height : DEFAULT_IFRAME_HEIGHT
+    iframeLayout?.requestKey === displayedRequestKey ? iframeLayout.height : DEFAULT_IFRAME_HEIGHT
   const activeDictionaryId =
-    activeDictionaryState?.requestKey === currentRequestKey
+    activeDictionaryState?.requestKey === displayedRequestKey
       ? activeDictionaryState.dictionaryId
       : (matchedDictionaries[0]?.dictionaryId ?? null)
 
@@ -530,7 +526,7 @@ export function WebDictionaryApp(): React.JSX.Element {
           </header>
 
           <main className="relative flex-1 bg-[var(--surface-reading)]">
-            {currentLookup?.status === 'found' && (
+            {lookupResult?.status === 'found' && (
               <iframe
                 ref={iframeRef}
                 className="block w-full border-0 bg-[var(--surface-reading)]"
@@ -540,32 +536,32 @@ export function WebDictionaryApp(): React.JSX.Element {
                   postViewportToIframe()
                 }}
                 scrolling="no"
-                src={createAggregateIframeUrl(currentLookup.entry.word, currentLookup.anchor)}
+                src={createAggregateIframeUrl(lookupResult.entry.word, displayedAnchor)}
                 style={{ height: `${iframeHeight}px` }}
-                title={`${currentLookup.entry.word} 释义`}
+                title={`${lookupResult.entry.word} 释义`}
               />
             )}
 
-            {currentLookup?.status === 'not-found' && (
+            {lookupResult?.status === 'not-found' && (
               <div className="px-4 py-8 pb-[calc(2rem+env(safe-area-inset-bottom))]">
                 <div className="mx-auto max-w-[760px]">
                   <div className="py-4 text-center">
                     <h2 className="text-base font-semibold text-foreground">
-                      未找到「{currentLookup.term}」
+                      未找到「{lookupResult.term}」
                     </h2>
                     <p className="mt-1 text-sm text-muted-foreground">
                       当前开放词典中无精确词条
-                      {currentLookup.suggestions.length > 0 ? '，可从下方相近拼写继续查找。' : '。'}
+                      {lookupResult.suggestions.length > 0 ? '，可从下方相近拼写继续查找。' : '。'}
                     </p>
                   </div>
 
-                  {currentLookup.suggestions.length > 0 && (
+                  {lookupResult.suggestions.length > 0 && (
                     <div className="mt-4 overflow-hidden rounded-[10px] border border-border bg-card">
                       <div className="border-b border-border px-3.5 py-2.5 text-xs font-semibold text-muted-foreground">
                         相近拼写建议
                       </div>
                       <ul className="divide-y divide-border px-1.5 py-1">
-                        {currentLookup.suggestions.map((item) => (
+                        {lookupResult.suggestions.map((item) => (
                           <li key={item.word.toLowerCase()}>
                             <button
                               className="flex min-h-12 w-full items-center rounded-lg px-2.5 text-left text-[15px] text-foreground transition-colors hover:bg-[var(--surface-hover)] active:bg-[var(--surface-pressed)]"
@@ -583,11 +579,14 @@ export function WebDictionaryApp(): React.JSX.Element {
               </div>
             )}
 
-            {currentLookup?.status === 'error' && (
+            {lookupError && (
               <div className="flex min-h-[50dvh] flex-col items-center justify-center gap-3 px-6 text-center">
-                <p className="text-sm text-destructive">{currentLookup.message}</p>
+                <p className="text-sm text-destructive">{lookupError}</p>
                 <Button
-                  onClick={() => openTerm(currentLookup.term, { historyMode: 'none' })}
+                  onClick={() => {
+                    openTerm(activeTerm, { historyMode: 'none' })
+                    void lookupQuery.refetch()
+                  }}
                   size="sm"
                   type="button"
                   variant="outline"
@@ -617,7 +616,6 @@ export function WebDictionaryApp(): React.JSX.Element {
           onClose={() => setSearchSession((prev) => ({ ...prev, open: false }))}
           onRemoveHistory={(word) => setHistory((current) => removeLocalHistoryItem(current, word))}
           onSelectWord={(word) => openTerm(word, { historyMode: 'push' })}
-          onUnauthorized={handleUnauthorized}
           selectInitialText={searchSession.selectInitialText}
         />
       )}

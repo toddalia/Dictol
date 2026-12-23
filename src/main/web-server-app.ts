@@ -17,11 +17,17 @@ import {
   dictionaryGroupMember,
   dictionaryIndex
 } from './db/schema'
-import { DidxQueryService, withDidxAbortSignal } from './didx-query-service'
-import { collectRecordRequests } from './dictionary-records'
+import { withDidxAbortSignal } from './didx-query-service'
+import { buildRecordRequests } from './dictionary-records'
 import { createWebEntryDocument } from './entry-document'
 import { bytesResponse, getMimeType, stringResponse, textResponse } from './http-resource-response'
 import { readLocalCompanion } from './local-companion'
+import {
+  lookupDictionaryHeadwords,
+  searchDictionaryCandidates,
+  type DictionaryHeadwordMatch,
+  type ResolveBaseForms
+} from './lookup-dictionary-headwords'
 import { MdictResourceFiles } from './mdict-resource-files'
 import { ResourceCache } from './resource-cache'
 
@@ -55,6 +61,7 @@ export type WebServerAppOptions = {
   rendererRoot: string
   devRendererUrl?: string
   initialConfig: WebServerRuntimeConfig
+  resolveBaseForms?: ResolveBaseForms
 }
 
 type CatalogDictionary = {
@@ -276,8 +283,79 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     return results
   }
 
+  async function lookupScopedMatches(term: string): Promise<{
+    word: string
+    normalizedWord: string
+    dictionaries: Array<{ dictionary: ActiveDictionary; match: DictionaryHeadwordMatch }>
+  } | null> {
+    const scope = resolveActiveScope()
+    if (scope.dictionaries.length === 0) return null
+
+    const activeIndexes = await acquireActiveIndexes(scope.dictionaries)
+    if (activeIndexes.length === 0) return null
+
+    const result = await lookupDictionaryHeadwords(activeIndexes, term, options.resolveBaseForms)
+    if (!result) return null
+
+    const dictionaries = scope.dictionaries
+      .flatMap((item) => {
+        const match = result.dictionaries.get(item.dictionaryId)
+        return match ? [{ dictionary: item, match }] : []
+      })
+      .sort((a, b) => Number(b.match.exact) - Number(a.match.exact))
+
+    return {
+      word: result.word,
+      normalizedWord: result.normalizedWord,
+      dictionaries
+    }
+  }
+
+  function resolveActiveDictionary(dictionaryId: number): CatalogDictionary | null {
+    if (closingIds.has(dictionaryId) || suspendedIds.has(dictionaryId)) return null
+    const entry = catalog.get(dictionaryId)
+    if (!entry) return null
+
+    const isReady = orm
+      .select({ id: dictionary.id })
+      .from(dictionary)
+      .innerJoin(dictionaryIndex, eq(dictionaryIndex.dictionaryId, dictionary.id))
+      .where(
+        and(
+          eq(dictionary.id, dictionaryId),
+          eq(dictionary.status, 'ready'),
+          eq(dictionary.enabled, true),
+          eq(dictionaryIndex.status, 'ready')
+        )
+      )
+      .get()
+    if (!isReady) return null
+
+    const configuredGroupId = runtimeConfig.dictionaryGroupId
+    if (configuredGroupId !== undefined) {
+      const groupRow = orm
+        .select({
+          groupId: dictionaryGroup.id,
+          memberId: dictionaryGroupMember.dictionaryId
+        })
+        .from(dictionaryGroup)
+        .leftJoin(
+          dictionaryGroupMember,
+          and(
+            eq(dictionaryGroupMember.groupId, dictionaryGroup.id),
+            eq(dictionaryGroupMember.dictionaryId, dictionaryId)
+          )
+        )
+        .where(eq(dictionaryGroup.id, configuredGroupId))
+        .get()
+      if (groupRow && groupRow.memberId === null) return null
+    }
+
+    return entry
+  }
+
   async function loadDictionaryResource(
-    entry: ActiveDictionary,
+    entry: CatalogDictionary,
     resourcePath: string
   ): Promise<{ bytes: Buffer; mimeType: string } | null> {
     const mimeType = getMimeType(resourcePath)
@@ -487,17 +565,25 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     if (signal.aborted) return c.json({ items: [] })
 
     const activeIndexes = await acquireActiveIndexes(scope.dictionaries)
-    if (signal.aborted) return c.json({ items: [] })
-    const service = new DidxQueryService(activeIndexes)
+    if (activeIndexes.length === 0 || signal.aborted) return c.json({ items: [] })
     const matches = await withDidxAbortSignal(
       signal,
       () => new DidxCancelToken(),
-      (options) => service.candidate(query, limit, options)
+      (queryOptions) =>
+        searchDictionaryCandidates(
+          activeIndexes,
+          query,
+          limit,
+          options.resolveBaseForms,
+          queryOptions
+        )
     )
     return c.json({
       items: matches.map((match) => ({
         word: match.keyText,
-        normalizedWord: match.normalizedKey
+        normalizedWord: match.normalizedKey,
+        ...(match.isBaseForm ? { isBaseForm: true } : {}),
+        ...(match.matchKind === 'fuzzy' ? { isFuzzy: true } : {})
       }))
     })
   })
@@ -509,21 +595,14 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
       return c.json({ error: '无效的查询词' }, 400)
     }
 
-    const scope = resolveActiveScope()
-    if (scope.dictionaries.length === 0) return c.json({ entry: null })
+    const result = await lookupScopedMatches(term)
+    if (!result) return c.json({ entry: null })
 
-    const activeIndexes = await acquireActiveIndexes(scope.dictionaries)
-    const service = new DidxQueryService(activeIndexes)
-    const exact = await service.exact(term)
-    if (exact.length === 0) return c.json({ entry: null })
-
-    const hitIds = new Set(exact.map((item) => item.dictionaryId))
-    const matchedDictionaries = scope.dictionaries.filter((item) => hitIds.has(item.dictionaryId))
     return c.json({
       entry: {
-        word: exact[0]!.keyText,
-        normalizedWord: exact[0]!.normalizedKey,
-        dictionaries: matchedDictionaries.map((item) => ({
+        word: result.word,
+        normalizedWord: result.normalizedWord,
+        dictionaries: result.dictionaries.map(({ dictionary: item }) => ({
           dictionaryId: String(item.dictionaryId),
           dictionaryName: item.name
         }))
@@ -538,14 +617,13 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
       return textResponse('Invalid aggregate term', 400)
     }
 
-    const scope = resolveActiveScope()
-    if (scope.dictionaries.length === 0) return textResponse('Entries not found', 404)
+    const result = await lookupScopedMatches(term)
+    if (!result) return textResponse('Entries not found', 404)
 
     const entries = await Promise.all(
-      scope.dictionaries.map(async (dict) => {
+      result.dictionaries.map(async ({ dictionary: dict, match }) => {
         try {
-          const index = await acquireIndex(dict)
-          const { requests } = await collectRecordRequests(index, [term])
+          const { requests } = buildRecordRequests(match.groups)
           if (!requests.length) return null
           const resourceFiles = await acquireResourceFiles(dict)
           const records = await resourceFiles.readRecords(requests)
@@ -608,8 +686,7 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
     const resourcePath = decodeSafeResourcePath(rawResourcePath)
     if (!resourcePath) return textResponse('Invalid resource path', 400)
 
-    const scope = resolveActiveScope()
-    const entry = scope.dictionaries.find((item) => item.dictionaryId === dictionaryId)
+    const entry = resolveActiveDictionary(dictionaryId)
     if (!entry) return textResponse('Dictionary not found', 404)
 
     try {

@@ -9,6 +9,7 @@ import { Worker } from 'node:worker_threads'
 import type { WebServerConfig, WebServerStatus } from '../shared/web-server'
 import type { AppConfigStore } from './app-config'
 import { getDatabasePath, getDictionaryIndexRoot } from './db/paths'
+import type { ResolveBaseForms } from './lookup-dictionary-headwords'
 import { resolveRendererPath } from './output-path'
 import type {
   WebServerWorkerCommand,
@@ -33,7 +34,8 @@ export class WebServerManager {
 
   constructor(
     private readonly appConfig: AppConfigStore,
-    private readonly getResourceCacheRoot: () => string
+    private readonly getResourceCacheRoot: () => string,
+    private readonly resolveBaseForms?: ResolveBaseForms
   ) {}
 
   getStatus(): WebServerStatus {
@@ -265,6 +267,11 @@ export class WebServerManager {
           return
         }
 
+        if (event.type === 'hunspell-lookup') {
+          void this.handleHunspellLookup(worker, event.requestId, event.word)
+          return
+        }
+
         if (event.type === 'error') {
           if (!settled) {
             finishStartError(event.message)
@@ -345,6 +352,31 @@ export class WebServerManager {
     this.flushPendingAcks()
     this.emitStatus()
     void worker.terminate().catch(() => undefined)
+  }
+
+  private async handleHunspellLookup(
+    worker: Worker,
+    requestId: string,
+    word: string
+  ): Promise<void> {
+    let forms: string[] = []
+    if (this.resolveBaseForms) {
+      try {
+        forms = await this.resolveBaseForms(word)
+      } catch (error) {
+        console.warn('[WebServerManager] hunspell lookup failed', error)
+      }
+    }
+    if (this.worker !== worker) return
+    try {
+      worker.postMessage({
+        type: 'hunspell-lookup-result',
+        requestId,
+        forms
+      } satisfies WebServerWorkerCommand)
+    } catch {
+      // Ignore errors if worker exited concurrently
+    }
   }
 
   private flushPendingAcks(): void {

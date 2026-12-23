@@ -1,9 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Clock, LoaderCircle, Search, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { searchCandidates, UnauthorizedError, type WebSearchCandidate } from './api'
+import { UnauthorizedError } from './api'
+import { useWebSearch, webLookupQueryOptions, webSearchQueryOptions } from './queries'
 
 type SearchOverlayProps = {
   initialQuery: string
@@ -13,13 +15,6 @@ type SearchOverlayProps = {
   onClose: () => void
   onRemoveHistory: (word: string) => void
   onClearHistory: () => void
-  onUnauthorized: () => void
-}
-
-type SearchResponseState = {
-  query: string
-  items: WebSearchCandidate[]
-  error: string | null
 }
 
 export function SearchOverlay({
@@ -29,19 +24,28 @@ export function SearchOverlay({
   onSelectWord,
   onClose,
   onRemoveHistory,
-  onClearHistory,
-  onUnauthorized
+  onClearHistory
 }: SearchOverlayProps): React.JSX.Element {
+  const queryClient = useQueryClient()
   const inputRef = useRef<HTMLInputElement>(null)
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const submissionVersionRef = useRef(0)
+  const mountedRef = useRef(true)
   const [query, setQuery] = useState(initialQuery)
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery.trim())
-  const [responseState, setResponseState] = useState<SearchResponseState>({
-    query: '',
-    items: [],
-    error: null
+  const [selectionState, setSelectionState] = useState<{ key: string; index: number }>({
+    key: '',
+    index: -1
   })
-  const [selectedIndex, setSelectedIndex] = useState(-1)
+  const searchQuery = useWebSearch(debouncedQuery, 50)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      submissionVersionRef.current += 1
+    }
+  }, [])
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -57,59 +61,46 @@ export function SearchOverlay({
 
   useEffect(() => {
     const trimmed = query.trim()
+    if (!trimmed) return
     const timer = window.setTimeout(() => {
       setDebouncedQuery(trimmed)
     }, 60)
     return () => window.clearTimeout(timer)
   }, [query])
 
-  useEffect(() => {
-    if (!debouncedQuery) return
-
-    const controller = new AbortController()
-    void searchCandidates(debouncedQuery, 50, controller.signal)
-      .then((items) => {
-        if (controller.signal.aborted) return
-        setResponseState({ query: debouncedQuery, items, error: null })
-        setSelectedIndex(-1)
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        if (error instanceof UnauthorizedError) {
-          onUnauthorized()
-          return
-        }
-        setResponseState({
-          query: debouncedQuery,
-          items: [],
-          error: error instanceof Error ? error.message : '检索失败，请稍后重试。'
-        })
-      })
-
-    return () => controller.abort()
-  }, [debouncedQuery, onUnauthorized])
+  const normalizedQuery = query.trim()
+  const hasQuery = normalizedQuery.length > 0
+  const isDebouncing = hasQuery && debouncedQuery !== normalizedQuery
+  const loading = hasQuery && searchQuery.isFetching
+  const isPending = isDebouncing || loading
+  const candidates = hasQuery ? (searchQuery.data?.items ?? []) : []
+  const displayedQuery = hasQuery ? (searchQuery.data?.query ?? '') : ''
+  const selectionKey = hasQuery ? displayedQuery : '__history__'
+  const selectedIndex = selectionState.key === selectionKey ? selectionState.index : -1
 
   useLayoutEffect(() => {
     if (selectedIndex < 0) return
     itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' })
   }, [selectedIndex])
-
-  const normalizedQuery = query.trim()
-  const hasQuery = normalizedQuery.length > 0
-  const loading = Boolean(debouncedQuery) && responseState.query !== debouncedQuery
-  const candidates = hasQuery && responseState.query === debouncedQuery ? responseState.items : []
   const errorMessage =
-    hasQuery && responseState.query === debouncedQuery ? responseState.error : null
+    hasQuery && searchQuery.isError && !(searchQuery.error instanceof UnauthorizedError)
+      ? searchQuery.error instanceof Error
+        ? searchQuery.error.message
+        : '检索失败，请稍后重试。'
+      : null
   const isFreshResults =
-    hasQuery && !loading && debouncedQuery.toLowerCase() === normalizedQuery.toLowerCase()
+    hasQuery && !isPending && !searchQuery.isError && searchQuery.data?.query === normalizedQuery
   const activeCount = hasQuery ? candidates.length : history.length
 
-  const isFuzzyFallback =
-    hasQuery &&
-    candidates.length > 0 &&
-    !candidates[0]!.word.toLowerCase().startsWith(normalizedQuery.toLowerCase())
+  const isFuzzyFallback = hasQuery && candidates.length > 0 && Boolean(candidates[0]!.isFuzzy)
+
+  const handleClose = (): void => {
+    submissionVersionRef.current += 1
+    onClose()
+  }
 
   const submitQuery = async (): Promise<void> => {
+    const version = ++submissionVersionRef.current
     if (!hasQuery) {
       const pickedHistory = history[selectedIndex]
       if (pickedHistory) onSelectWord(pickedHistory)
@@ -121,20 +112,29 @@ export function SearchOverlay({
       return
     }
 
-    if (isFreshResults && candidates[0]) {
-      onSelectWord(candidates[0].word)
-      return
-    }
-
+    const firstCandidate = isFreshResults ? candidates[0]?.word : undefined
     try {
-      const quick = await searchCandidates(normalizedQuery, 1)
-      onSelectWord(quick[0]?.word ?? normalizedQuery)
-    } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        onUnauthorized()
+      const lookupResult = await queryClient.fetchQuery(webLookupQueryOptions(normalizedQuery))
+      if (!mountedRef.current || version !== submissionVersionRef.current) return
+      if (lookupResult.status === 'found') {
+        onSelectWord(normalizedQuery)
         return
       }
-      onSelectWord(normalizedQuery)
+      if (firstCandidate) {
+        onSelectWord(firstCandidate)
+        return
+      }
+      if (isFreshResults && !errorMessage) {
+        onSelectWord(normalizedQuery)
+        return
+      }
+      const quick = await queryClient.fetchQuery(webSearchQueryOptions(normalizedQuery, 1))
+      if (!mountedRef.current || version !== submissionVersionRef.current) return
+      onSelectWord(quick.items[0]?.word ?? normalizedQuery)
+    } catch (error) {
+      if (!mountedRef.current || version !== submissionVersionRef.current) return
+      if (error instanceof UnauthorizedError) return
+      onSelectWord(firstCandidate ?? normalizedQuery)
     }
   }
 
@@ -163,26 +163,32 @@ export function SearchOverlay({
               enterKeyHint="search"
               inputMode="search"
               onChange={(event) => {
-                setQuery(event.target.value)
-                setSelectedIndex(-1)
+                submissionVersionRef.current += 1
+                const next = event.target.value
+                setQuery(next)
+                if (!next.trim()) setDebouncedQuery('')
+                setSelectionState({ key: '', index: -1 })
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
                   event.preventDefault()
-                  onClose()
+                  handleClose()
                   return
                 }
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   if (activeCount === 0) return
                   event.preventDefault()
                   const direction = event.key === 'ArrowDown' ? 1 : -1
-                  setSelectedIndex((current) =>
-                    current < 0
-                      ? direction === 1
-                        ? 0
-                        : activeCount - 1
-                      : (current + direction + activeCount) % activeCount
-                  )
+                  setSelectionState((current) => {
+                    const currentIndex = current.key === selectionKey ? current.index : -1
+                    const nextIndex =
+                      currentIndex < 0
+                        ? direction === 1
+                          ? 0
+                          : activeCount - 1
+                        : (currentIndex + direction + activeCount) % activeCount
+                    return { key: selectionKey, index: nextIndex }
+                  })
                   return
                 }
                 if (event.key === 'Enter') {
@@ -200,8 +206,10 @@ export function SearchOverlay({
                 aria-label="清空输入"
                 className="absolute right-1 size-8 rounded-lg text-muted-foreground hover:text-foreground"
                 onClick={() => {
+                  submissionVersionRef.current += 1
                   setQuery('')
-                  setSelectedIndex(-1)
+                  setDebouncedQuery('')
+                  setSelectionState({ key: '', index: -1 })
                   inputRef.current?.focus({ preventScroll: true })
                 }}
                 size="icon"
@@ -215,7 +223,7 @@ export function SearchOverlay({
 
           <Button
             className="h-[42px] shrink-0 px-2.5 text-sm font-medium text-muted-foreground hover:text-foreground"
-            onClick={onClose}
+            onClick={handleClose}
             type="button"
             variant="ghost"
           >
@@ -290,7 +298,7 @@ export function SearchOverlay({
             <p className="px-3 py-10 text-center text-sm text-destructive" role="alert">
               {errorMessage}
             </p>
-          ) : !loading && candidates.length === 0 ? (
+          ) : !isPending && candidates.length === 0 ? (
             <p className="px-3 py-12 text-center text-sm text-muted-foreground">
               没有找到与「{normalizedQuery}」匹配的候选词。
             </p>
@@ -317,8 +325,11 @@ export function SearchOverlay({
                       type="button"
                     >
                       <span className="min-w-0 flex-1 truncate">
-                        <HighlightedCandidate query={normalizedQuery} word={candidate.word} />
+                        <HighlightedCandidate query={displayedQuery} word={candidate.word} />
                       </span>
+                      {candidate.isBaseForm && (
+                        <span className="shrink-0 text-xs font-medium text-primary">原形</span>
+                      )}
                     </button>
                   </li>
                 ))}
