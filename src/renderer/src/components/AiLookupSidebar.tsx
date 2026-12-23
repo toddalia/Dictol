@@ -13,19 +13,45 @@ import {
   type ChatModelAdapter
 } from '@assistant-ui/react'
 import type { TextMessagePartProps } from '@assistant-ui/react'
-import { ArrowUp, Bot, Info, Square } from 'lucide-react'
+import {
+  ArrowUp,
+  Bot,
+  GitFork,
+  Info,
+  Link2,
+  MessageSquareQuote,
+  Scale,
+  Shuffle,
+  Square
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 
 import { AiRichText } from '@/components/AiRichText'
 import { Button } from '@/components/ui/button'
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import type { RightSidebarAiTab } from '@/stores/app-store'
 import { useAppStore } from '@/stores/app-store'
+import {
+  AI_SIDEBAR_QUICK_ACTIONS,
+  isAiSidebarQuickActionId,
+  type AiSidebarQuickAction,
+  type AiSidebarQuickActionId
+} from '../../../shared/ai-quick-actions'
+
+const QUICK_ACTION_ICONS: Record<AiSidebarQuickActionId, LucideIcon> = {
+  synonyms: Scale,
+  etymology: GitFork,
+  collocations: Link2,
+  examples: MessageSquareQuote,
+  confusables: Shuffle
+}
 
 type AiLookupEvent = Parameters<Parameters<typeof window.dictol.aiLookup.onEvent>[0]>[0]
 
 function createIpcChatModel(tabId: string, initialTerm: string): ChatModelAdapter {
   return {
-    async *run({ messages, abortSignal }) {
+    async *run({ messages, runConfig, abortSignal }) {
       abortSignal.throwIfAborted()
       const tab = useAppStore
         .getState()
@@ -33,6 +59,8 @@ function createIpcChatModel(tabId: string, initialTerm: string): ChatModelAdapte
           (tab): tab is RightSidebarAiTab => tab.id === tabId && tab.kind === 'ai'
         )
       const sourceText = tab?.term ?? initialTerm
+      const rawQuickAction = runConfig?.custom?.quickAction
+      const quickAction = isAiSidebarQuickActionId(rawQuickAction) ? rawQuickAction : undefined
       const serializedMessages = messages.flatMap((message) => {
         const content = message.content
           .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
@@ -83,7 +111,7 @@ function createIpcChatModel(tabId: string, initialTerm: string): ChatModelAdapte
             .startChat({
               messages: serializedMessages,
               promptTarget: 'sidebar',
-              lookupContext: { sourceText }
+              lookupContext: quickAction ? { sourceText, quickAction } : { sourceText }
             })
             .then((value) => {
               requestId = value
@@ -147,6 +175,7 @@ export function AiLookupTab({
       style={{ display: active ? 'flex' : 'none' }}
     >
       <AiLookupSession
+        currentTerm={tab.term}
         followUpPrompt={tab.followUpPrompt}
         followUpVersion={tab.followUpVersion}
         initialTerm={tab.initialTerm}
@@ -157,11 +186,13 @@ export function AiLookupTab({
 }
 
 function AiLookupSession({
+  currentTerm,
   followUpPrompt,
   followUpVersion,
   initialTerm,
   tabId
 }: {
+  currentTerm: string
   followUpPrompt: string
   followUpVersion: number
   initialTerm: string
@@ -172,6 +203,7 @@ function AiLookupSession({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <AiLookupThread
+        currentTerm={currentTerm}
         followUpPrompt={followUpPrompt}
         followUpVersion={followUpVersion}
         initialTerm={initialTerm}
@@ -181,16 +213,33 @@ function AiLookupSession({
 }
 
 function AiLookupThread({
+  currentTerm,
   followUpPrompt,
   followUpVersion,
   initialTerm
 }: {
+  currentTerm: string
   followUpPrompt: string
   followUpVersion: number
   initialTerm: string
 }): React.JSX.Element {
   const aui = useAui()
+  const isRunning = useAuiState((state) => state.thread.isRunning)
   const handledFollowUpVersionRef = useRef(followUpVersion)
+  const quickActionDisabled = isRunning || !currentTerm.trim()
+
+  const handleQuickAction = useCallback(
+    (action: AiSidebarQuickAction): void => {
+      if (quickActionDisabled) return
+      aui.thread().append({
+        role: 'user',
+        content: [{ type: 'text', text: action.bubbleText }],
+        runConfig: { custom: { quickAction: action.id } },
+        startRun: true
+      })
+    },
+    [aui, quickActionDisabled]
+  )
 
   useEffect(() => {
     if (!initialTerm) return
@@ -235,52 +284,137 @@ function AiLookupThread({
 
   return (
     <ThreadPrimitive.Root className="relative flex min-h-0 flex-1 flex-col bg-[var(--ai-panel-background)]">
-      <ThreadPrimitive.Viewport className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto scroll-pb-24 px-3 py-4 pb-24">
-        <ThreadPrimitive.Empty>
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
-            <Bot className="size-5" />
-            <span>可以继续询问这个词条</span>
-          </div>
-        </ThreadPrimitive.Empty>
-        <ThreadPrimitive.Messages>{renderMessage}</ThreadPrimitive.Messages>
-      </ThreadPrimitive.Viewport>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <ThreadPrimitive.Viewport className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto scroll-pb-6 px-3 py-4 pb-6">
+          <ThreadPrimitive.Empty>
+            <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
+              <Bot className="size-5" />
+              <span>可以继续询问这个词条</span>
+            </div>
+          </ThreadPrimitive.Empty>
+          <ThreadPrimitive.Messages>{renderMessage}</ThreadPrimitive.Messages>
+        </ThreadPrimitive.Viewport>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-3 bg-gradient-to-t from-[var(--ai-panel-background)] to-transparent"
+        />
+      </div>
 
-      <ComposerPrimitive.Root className="absolute inset-x-3 bottom-3 z-10 flex flex-col rounded-[20px] border border-border/70 bg-card/90 p-1.5 shadow-lg shadow-foreground/5 backdrop-blur-md transition-[background-color,border-color,box-shadow] focus-within:border-primary/40 focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/10">
-        <div className="min-w-0">
-          <ComposerPrimitive.Input
-            className="block min-w-full resize-none bg-transparent px-2.5 py-1.5 pr-11 text-sm leading-5 outline-none placeholder:text-muted-foreground/70"
-            placeholder="继续询问…"
-          />
-        </div>
-        <div className="absolute bottom-1.5 right-1.5 flex items-center">
-          <AuiIf condition={(state) => state.thread.isRunning}>
-            <ComposerPrimitive.Cancel asChild>
-              <Button
-                aria-label="停止生成"
-                className="size-8 shrink-0 rounded-full"
-                size="icon"
-                type="button"
-                variant="ghost"
-              >
-                <Square className="size-3.5 fill-current" />
-              </Button>
-            </ComposerPrimitive.Cancel>
-          </AuiIf>
-          <AuiIf condition={(state) => !state.thread.isRunning}>
-            <ComposerPrimitive.Send asChild>
-              <Button
-                aria-label="发送"
-                className="size-8 shrink-0 rounded-full shadow-none"
-                size="icon"
-                type="button"
-              >
-                <ArrowUp className="size-4" />
-              </Button>
-            </ComposerPrimitive.Send>
-          </AuiIf>
-        </div>
-      </ComposerPrimitive.Root>
+      <div className="shrink-0 space-y-2 px-3 pt-1 pb-3">
+        <AiQuickActionBar disabled={quickActionDisabled} onSelect={handleQuickAction} />
+        <ComposerPrimitive.Root className="relative flex flex-col rounded-[20px] border border-border/70 bg-card/90 p-1.5 shadow-lg shadow-foreground/5 backdrop-blur-md transition-[background-color,border-color,box-shadow] focus-within:border-primary/40 focus-within:bg-card focus-within:ring-2 focus-within:ring-primary/10">
+          <div className="min-w-0">
+            <ComposerPrimitive.Input
+              className="block min-w-full resize-none bg-transparent px-2.5 py-1.5 pr-11 text-sm leading-5 outline-none placeholder:text-muted-foreground/70"
+              placeholder="继续询问…"
+            />
+          </div>
+          <div className="absolute bottom-1.5 right-1.5 flex items-center">
+            <AuiIf condition={(state) => state.thread.isRunning}>
+              <ComposerPrimitive.Cancel asChild>
+                <Button
+                  aria-label="停止生成"
+                  className="size-8 shrink-0 rounded-full"
+                  size="icon"
+                  type="button"
+                  variant="ghost"
+                >
+                  <Square className="size-3.5 fill-current" />
+                </Button>
+              </ComposerPrimitive.Cancel>
+            </AuiIf>
+            <AuiIf condition={(state) => !state.thread.isRunning}>
+              <ComposerPrimitive.Send asChild>
+                <Button
+                  aria-label="发送"
+                  className="size-8 shrink-0 rounded-full shadow-none"
+                  size="icon"
+                  type="button"
+                >
+                  <ArrowUp className="size-4" />
+                </Button>
+              </ComposerPrimitive.Send>
+            </AuiIf>
+          </div>
+        </ComposerPrimitive.Root>
+      </div>
     </ThreadPrimitive.Root>
+  )
+}
+
+function AiQuickActionBar({
+  disabled,
+  onSelect
+}: {
+  disabled: boolean
+  onSelect: (action: AiSidebarQuickAction) => void
+}): React.JSX.Element {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const rowRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const root = rootRef.current
+    const row = rowRef.current
+    const viewport = root?.querySelector<HTMLDivElement>('[data-radix-scroll-area-viewport]')
+    if (!root || !viewport) return
+
+    const updateMask = (): void => {
+      const canScrollLeft = viewport.scrollLeft > 1
+      const canScrollRight = viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1
+      const mask =
+        canScrollLeft && canScrollRight
+          ? 'linear-gradient(to right, transparent, black 20px, black calc(100% - 20px), transparent)'
+          : canScrollRight
+            ? 'linear-gradient(to right, black 0, black calc(100% - 20px), transparent)'
+            : canScrollLeft
+              ? 'linear-gradient(to right, transparent, black 20px, black 100%)'
+              : ''
+      viewport.style.maskImage = mask
+      viewport.style.webkitMaskImage = mask
+    }
+    updateMask()
+
+    viewport.addEventListener('scroll', updateMask, { passive: true })
+    const resizeObserver = new ResizeObserver(updateMask)
+    resizeObserver.observe(viewport)
+    if (row) resizeObserver.observe(row)
+
+    return () => {
+      viewport.removeEventListener('scroll', updateMask)
+      resizeObserver.disconnect()
+      viewport.style.maskImage = ''
+      viewport.style.webkitMaskImage = ''
+    }
+  }, [])
+
+  return (
+    <div ref={rootRef} className="min-w-0">
+      <ScrollArea className="w-full" horizontalWheel showVerticalScrollbar={false}>
+        <div
+          aria-label="快捷追问"
+          className="flex w-max items-center gap-1.5 py-0.5"
+          ref={rowRef}
+          role="group"
+        >
+          {AI_SIDEBAR_QUICK_ACTIONS.map((action) => {
+            const Icon = QUICK_ACTION_ICONS[action.id]
+            return (
+              <button
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/75 bg-card/85 px-2.5 text-xs font-medium text-muted-foreground shadow-2xs transition-[background-color,border-color,color,transform,box-shadow,opacity] hover:border-primary/35 hover:bg-primary/8 hover:text-primary active:scale-[0.98] active:bg-primary/14 focus-visible:border-primary/40 focus-visible:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-45"
+                disabled={disabled}
+                key={action.id}
+                onClick={() => onSelect(action)}
+                type="button"
+              >
+                <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>{action.label}</span>
+              </button>
+            )
+          })}
+        </div>
+        <ScrollBar className="h-0 border-0 p-0" orientation="horizontal" />
+      </ScrollArea>
+    </div>
   )
 }
 

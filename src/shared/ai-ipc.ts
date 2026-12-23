@@ -1,3 +1,4 @@
+import type { AiSidebarQuickActionId } from './ai-quick-actions'
 import type { AiProviderId } from './ai-settings'
 
 export type AiProvider = 'openai-compatible'
@@ -27,6 +28,7 @@ export type AiChatRequest = {
   promptTarget?: 'sidebar'
   lookupContext?: {
     sourceText: string
+    quickAction?: AiSidebarQuickActionId
   }
 }
 

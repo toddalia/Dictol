@@ -18,7 +18,9 @@ import { AiCredentialStore } from './ai-credentials'
 import {
   getExcerptNoteSystemPrompt,
   getOcrContextSystemPrompt,
-  getLookupSystemPrompt,
+  getSelectionLookupSystemPrompt,
+  getSidebarLookupSystemPrompt,
+  isInitialLookupTurn,
   prepareLookupMessages
 } from './language-task-prompts'
 import { createAiCompletionBody } from './ai-model-adapter'
@@ -31,7 +33,7 @@ const REQUEST_TIMEOUT_MS = 120_000
 const VERIFICATION_TIMEOUT_MS = 30_000
 
 export type AiStreamHandler = (event: AiStreamEvent) => void
-export type AiPromptTarget = 'sidebar' | 'excerpt' | 'ocr-context'
+export type AiPromptTarget = 'sidebar' | 'selection' | 'excerpt' | 'ocr-context'
 type AiLookupContext = NonNullable<AiChatRequest['lookupContext']> & {
   hasRelatedTerms?: boolean
 }
@@ -166,10 +168,14 @@ export class AiLookupService {
         systemPrompt = getExcerptNoteSystemPrompt(lookupContext?.hasRelatedTerms ?? true)
         if (!lookupContext) throw new Error('摘抄上下文缺失。')
         requestMessages = prepareLookupMessages(lookupContext.sourceText, bodyMessages)
+      } else if (promptTarget === 'selection') {
+        if (!lookupContext) throw new Error('查词上下文缺失。')
+        systemPrompt = getSelectionLookupSystemPrompt()
+        requestMessages = prepareLookupMessages(lookupContext.sourceText, bodyMessages)
       } else {
         if (!lookupContext) throw new Error('查词上下文缺失。')
-        const followUp = bodyMessages.some((message) => message.role === 'assistant')
-        systemPrompt = getLookupSystemPrompt(followUp)
+        const followUp = !isInitialLookupTurn(lookupContext.sourceText, bodyMessages)
+        systemPrompt = getSidebarLookupSystemPrompt(followUp, lookupContext.quickAction)
         requestMessages = prepareLookupMessages(lookupContext.sourceText, bodyMessages)
       }
 

@@ -21,7 +21,11 @@ const components: Components = {
   h2: ({ children }) => <h2 className="mb-2 text-sm font-semibold">{children}</h2>,
   h3: ({ children }) => <h3 className="mb-1.5 text-sm font-semibold">{children}</h3>,
   ul: ({ children }) => <ul className="mb-2 list-disc space-y-1 pl-5 last:mb-0">{children}</ul>,
-  ol: ({ children }) => <ol className="mb-2 list-decimal space-y-1 pl-5 last:mb-0">{children}</ol>,
+  ol: ({ children, start }) => (
+    <ol className="mb-2 list-decimal space-y-1 pl-5 last:mb-0" start={start}>
+      {children}
+    </ol>
+  ),
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
       <table className="w-full border-collapse text-left text-xs">{children}</table>

@@ -1,4 +1,5 @@
 import type { SearchPopoverItem } from '../shared/search-popover'
+import type { AiSidebarQuickActionId } from '../shared/ai-quick-actions'
 import type {
   AiListModelsRequest,
   AiLookupPublicConfig,
@@ -498,6 +499,7 @@ declare global {
           promptTarget?: 'sidebar'
           lookupContext?: {
             sourceText: string
+            quickAction?: AiSidebarQuickActionId
           }
         }) => Promise<string | null>
         cancel: (requestId: string) => void

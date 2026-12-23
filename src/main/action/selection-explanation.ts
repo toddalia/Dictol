@@ -963,7 +963,7 @@ export class SelectionExplanationAction {
     this.runtime.aiLookupService.start(
       requestId,
       [{ role: 'user', content: normalizedWord }],
-      'sidebar',
+      'selection',
       (event) => {
         if (
           (event.type === 'done' || event.type === 'error') &&

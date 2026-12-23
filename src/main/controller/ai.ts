@@ -8,6 +8,7 @@ import {
   type AiListModelsRequest,
   type AiSaveConfigRequest
 } from '../../shared/ai-ipc'
+import { isAiSidebarQuickActionId } from '../../shared/ai-quick-actions'
 import { isAiProviderId } from '../../shared/ai-settings'
 import { AppRuntime } from '../app-runtime'
 import { AiLookupService } from '../ai-service'
@@ -117,13 +118,14 @@ function isChatRequest(value: unknown): value is AiChatRequest {
     return false
   }
   if (!request.lookupContext) return false
-  const sourceText = request.lookupContext.sourceText
+  const { sourceText, quickAction } = request.lookupContext
   if (
     typeof sourceText !== 'string' ||
     !sourceText.trim() ||
     sourceText.length > AI_LOOKUP_MAX_SOURCE_TEXT_LENGTH
   )
     return false
+  if (quickAction !== undefined && !isAiSidebarQuickActionId(quickAction)) return false
   return true
 }
 
