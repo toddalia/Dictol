@@ -190,7 +190,6 @@ function isSearchPopoverPayload(value: unknown): value is SearchPopoverPayload {
     query?: unknown
     items?: unknown
     selectedIndex?: unknown
-    searchPending?: unknown
     status?: unknown
     scopes?: unknown
     scopeId?: unknown
@@ -198,15 +197,11 @@ function isSearchPopoverPayload(value: unknown): value is SearchPopoverPayload {
   if (
     typeof payload.query !== 'string' ||
     !Array.isArray(payload.items) ||
-    typeof payload.searchPending !== 'boolean' ||
     typeof payload.selectedIndex !== 'number' ||
     !Number.isInteger(payload.selectedIndex) ||
     payload.selectedIndex < -1 ||
     payload.selectedIndex >= payload.items.length ||
-    (payload.status !== undefined &&
-      payload.status !== 'loading' &&
-      payload.status !== 'empty' &&
-      payload.status !== 'error') ||
+    (payload.status !== undefined && payload.status !== 'loading' && payload.status !== 'error') ||
     (payload.items.length > 0 && payload.status !== undefined)
   ) {
     return false

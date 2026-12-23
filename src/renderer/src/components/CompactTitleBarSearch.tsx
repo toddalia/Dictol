@@ -39,6 +39,7 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
   const setQuery = useAppStore((state) => state.setSearchQuery)
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverOpenRef = useRef(false)
+  const visibleRows = useRef(0)
   const submissionVersion = useRef(0)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [popoverVisible, setPopoverVisible] = useState(false)
@@ -73,22 +74,24 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
       submissionVersion.current += 1
     }
   }, [activeScopeId])
+
+  const searchEnabled = popoverOpen && !searchDisabled
   const resolveSubmission = useResolveDictionarySearchSubmission()
   const {
     data: results = [],
     isFetching,
-    isPlaceholderData,
     isError: isSearchError
   } = useDictionarySearch(
-    searchDisabled || !popoverOpen ? '' : debouncedQuery,
+    searchEnabled ? debouncedQuery : '',
     SEARCH_POPOVER_SUGGESTION_LIMIT,
     activeScopeId
   )
 
   const normalizedQuery = query.trim()
   const searchPending =
+    searchEnabled &&
     normalizedQuery.length > 0 &&
-    (debouncedQuery !== normalizedQuery || isPlaceholderData || isFetching)
+    (debouncedQuery !== normalizedQuery || isFetching)
 
   useDebounce(() => setDelayedLoadingQuery(searchPending ? normalizedQuery : null), 200, [
     normalizedQuery,
@@ -117,15 +120,12 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
 
   const showLoading =
     searchPending && suggestions.length === 0 && delayedLoadingQuery === normalizedQuery
-  const popoverStatus: 'loading' | 'empty' | 'error' | undefined = normalizedQuery
-    ? isSearchError && !searchPending
+  const popoverStatus =
+    normalizedQuery && isSearchError && !searchPending
       ? 'error'
       : showLoading
         ? 'loading'
-        : !searchPending && suggestions.length === 0
-          ? 'empty'
-          : undefined
-    : undefined
+        : undefined
 
   const hidePopover = useCallback((): void => {
     submissionVersion.current += 1
@@ -227,19 +227,25 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
     []
   )
 
+  useLayoutEffect(() => {
+    visibleRows.current = 0
+  }, [popoverOpen])
+
   const syncPopover = useCallback((): void => {
     const anchor = anchorRef.current
     if (!anchor || !popoverOpenRef.current) return
 
     const bounds = anchor.getBoundingClientRect()
-    const hasSuggestions = suggestions.length > 0 || popoverStatus !== undefined
-    const suggestionSurfaceHeight = hasSuggestions
-      ? POPOVER_OFFSET +
-        POPOVER_SCOPE_HEIGHT +
-        Math.min(Math.max(1, suggestions.length), SEARCH_POPOVER_MAX_VISIBLE_ROWS) *
-          SEARCH_POPOVER_ROW_HEIGHT +
-        POPOVER_SURFACE_HEIGHT
-      : POPOVER_OFFSET + POPOVER_SCOPE_HEIGHT + POPOVER_SURFACE_HEIGHT
+    // 等待查询时沿用弹窗已有内容，窗口和范围菜单仍可调整尺寸。
+    const keepList = searchPending && !popoverStatus && visibleRows.current > 0
+    if (!keepList) {
+      visibleRows.current = Math.min(suggestions.length, SEARCH_POPOVER_MAX_VISIBLE_ROWS)
+    }
+    const suggestionSurfaceHeight =
+      POPOVER_OFFSET +
+      POPOVER_SCOPE_HEIGHT +
+      (popoverStatus ? 1 : visibleRows.current) * SEARCH_POPOVER_ROW_HEIGHT +
+      POPOVER_SURFACE_HEIGHT
     const scopeMenuHeight = scopeMenuOpen
       ? POPOVER_OFFSET +
         POPOVER_SCOPE_HEIGHT +
@@ -259,11 +265,11 @@ export const CompactTitleBarSearch = (): React.JSX.Element => {
       width: bounds.width + POPOVER_HORIZONTAL_GUTTER * 2,
       height: Math.min(desiredHeight, Math.max(0, window.innerHeight - popoverY))
     })
+    if (keepList) return
     window.dictol.searchPopover.update(
       query,
       suggestions,
       query.trim() && suggestions.length > 0 ? 0 : -1,
-      searchPending,
       popoverStatus,
       isSearchError ? DICTIONARY_SEARCH_ERROR_MESSAGE : undefined,
       scopes,

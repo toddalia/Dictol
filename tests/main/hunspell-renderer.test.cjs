@@ -176,7 +176,7 @@ test('submitting a typed query prefers a related headword in the selected scope'
   assert.equal(await resolveSubmission('unknown', '2'), 'unknown')
 })
 
-test('search retains pending candidates only for nonempty prefixes in the same group', async (t) => {
+test('search keeps visible candidates across prefix and group changes until results arrive', async (t) => {
   const { QueryObserver } = require('@tanstack/react-query')
   const { useDictionarySearch } = await loadRendererModule('hooks/use-dictionary-entries.ts')
   const client = new QueryClient()
@@ -203,8 +203,15 @@ test('search retains pending candidates only for nonempty prefixes in the same g
     assert.equal(observer.getCurrentResult().isPlaceholderData, true)
     assert.deepEqual(observer.getCurrentResult().data, words)
   }
-  observer.setOptions(options('belo', '2'))
-  assert.equal(observer.getCurrentResult().data, undefined)
-  observer.setOptions(options('', '1'))
-  assert.equal(observer.getCurrentResult().data, undefined)
+  const nextGroup = options('belo', '2')
+  observer.setOptions(nextGroup)
+  assert.equal(observer.getCurrentResult().isPlaceholderData, true)
+  assert.deepEqual(observer.getCurrentResult().data, words)
+
+  const nextWords = [{ word: 'below' }]
+  client.setQueryData(nextGroup.queryKey, nextWords)
+  observer.updateResult()
+  assert.equal(observer.getCurrentResult().isPlaceholderData, false)
+  assert.deepEqual(observer.getCurrentResult().data, nextWords)
+  assert.deepEqual(client.getQueryData(initial.queryKey), words)
 })

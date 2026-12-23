@@ -44,7 +44,6 @@ const initialPayload: SearchPopoverPayload = {
   query: '',
   items: [],
   selectedIndex: -1,
-  searchPending: false,
   scopes: [{ id: null, name: '全部', dictionaryCount: null }],
   scopeId: null
 }
@@ -62,14 +61,8 @@ export function SearchPopoverApp(): React.JSX.Element {
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
   const optionRefs = useRef(new Map<number, HTMLButtonElement>())
-  const sameScope = payload.scopeId === scopeId
-  const sameQuery = payload.query.trim() === query.trim()
-  const hasSuggestions =
-    sameScope &&
-    (sameQuery
-      ? payload.items.length > 0 || payload.status !== undefined
-      : Boolean(query.trim() && payload.query.trim() && payload.items.length))
-  const canSelect = hasSuggestions && payload.items.length > 0
+  const canSelect = payload.items.length > 0
+  const hasSuggestions = canSelect || payload.status !== undefined
   const selectedIndex = explicitIndex >= 0 ? explicitIndex : payload.selectedIndex
 
   useEffect(
@@ -80,8 +73,7 @@ export function SearchPopoverApp(): React.JSX.Element {
         setPayload(nextPayload)
         if (
           previousPayload.scopeId !== nextPayload.scopeId ||
-          previousPayload.items.length !== nextPayload.items.length ||
-          previousPayload.searchPending !== nextPayload.searchPending
+          previousPayload.query !== nextPayload.query
         ) {
           setExplicitIndex(-1)
         }
@@ -288,9 +280,7 @@ export function SearchPopoverApp(): React.JSX.Element {
                 >
                   {payload.status === 'loading'
                     ? '正在搜索…'
-                    : payload.status === 'error'
-                      ? payload.error || DICTIONARY_SEARCH_ERROR_MESSAGE
-                      : '没有找到匹配的词条'}
+                    : payload.error || DICTIONARY_SEARCH_ERROR_MESSAGE}
                 </div>
               ) : (
                 payload.items.map((item, index) => {

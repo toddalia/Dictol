@@ -650,8 +650,7 @@ const api = Object.freeze({
       query: string,
       items: SearchPopoverItem[],
       selectedIndex: number,
-      searchPending: boolean,
-      status?: 'loading' | 'empty' | 'error',
+      status?: 'loading' | 'error',
       error?: string,
       scopes?: Array<{ id: string | null; name: string; dictionaryCount: number | null }>,
       scopeId?: string | null
@@ -660,7 +659,6 @@ const api = Object.freeze({
         query,
         items,
         selectedIndex,
-        searchPending,
         status,
         error,
         scopes: scopes ?? [{ id: null, name: '全部', dictionaryCount: null }],

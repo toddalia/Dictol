@@ -15,8 +15,7 @@ export type SearchPopoverPayload = {
   query: string
   items: SearchPopoverItem[]
   selectedIndex: number
-  searchPending: boolean
-  status?: 'loading' | 'empty' | 'error'
+  status?: 'loading' | 'error'
   error?: string
   scopes: SearchPopoverScope[]
   scopeId: string | null
