@@ -262,6 +262,15 @@ function createTestDatabase(dbPath) {
       updated_at TEXT NOT NULL DEFAULT '2026-11-30T00:00:00.000Z',
       PRIMARY KEY (group_id, dictionary_id)
     );
+    CREATE TABLE online_dictionary (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      favicon_url TEXT NOT NULL,
+      url_template TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT '2026-11-30T00:00:00.000Z',
+      updated_at TEXT NOT NULL DEFAULT '2026-11-30T00:00:00.000Z'
+    );
   `)
   return db
 }
@@ -1017,6 +1026,117 @@ test('WebServerManager relays hunspell-lookup messages and falls back to empty a
     await manager.stop()
     if (prevWorkerPath === undefined) delete process.env.DICTOL_WEB_SERVER_WORKER_PATH
     else process.env.DICTOL_WEB_SERVER_WORKER_PATH = prevWorkerPath
+    rmSync(rootDir, { recursive: true, force: true })
+  }
+})
+
+test('WebDictionaryApp /api/online-dictionaries enforces auth, returns stored URLs unchanged, and reflects live SQLite edits', async () => {
+  const { createWebDictionaryApp } = await loadModules()
+  const rootDir = mkdtempSync(path.join(tmpdir(), 'dictol-web-online-'))
+  const dbPath = path.join(rootDir, 'dictol.db')
+  const indexRoot = path.join(rootDir, 'indexes')
+  const resourceCacheRoot = path.join(rootDir, 'cache')
+  const resourcesRoot = path.join(rootDir, 'resources')
+  const rendererRoot = path.join(rootDir, 'renderer')
+  mkdirSync(indexRoot, { recursive: true })
+  mkdirSync(resourceCacheRoot, { recursive: true })
+  mkdirSync(resourcesRoot, { recursive: true })
+  mkdirSync(rendererRoot, { recursive: true })
+
+  const db = createTestDatabase(dbPath)
+  db.exec(`
+    INSERT INTO online_dictionary (id, name, favicon_url, url_template, sort_order) VALUES
+      (1, 'Collins', 'https://www.collinsdictionary.com/favicon.ico', 'https://www.collinsdictionary.com/dictionary/english/%s', 2),
+      (2, 'Cambridge', 'https://dictionary.cambridge.org/favicon.ico', 'https://dictionary.cambridge.org/dictionary/english/{w}', 0),
+      (3, 'BadScheme', 'https://example.com/favicon.ico', 'javascript:alert(%s)', 1),
+      (4, 'BadFavicon', 'javascript:void(0)', 'https://www.etymonline.com/word/%s', 3);
+  `)
+
+  globalThis.__webServerNativeMock = {
+    dictionariesByMdx: new Map(),
+    openedIndexes: [],
+    openedMdx: []
+  }
+
+  const handle = createWebDictionaryApp({
+    databasePath: dbPath,
+    indexRoot,
+    resourceCacheRoot,
+    resourcesRoot,
+    rendererRoot,
+    initialConfig: {
+      dictionaryGroupId: undefined,
+      authEnabled: true,
+      authToken: 'ONLINE-2026'
+    }
+  })
+
+  try {
+    // 1. Unauthenticated request is rejected with 401
+    const unauth = await handle.app.request('/api/online-dictionaries')
+    assert.equal(unauth.status, 401)
+
+    // 2. Authenticate and verify ordering and URL passthrough
+    const login = await handle.app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'ONLINE-2026' })
+    })
+    assert.equal(login.status, 200)
+    const cookiePair = login.headers.get('set-cookie').split(';')[0]
+
+    const initial = await (
+      await handle.app.request('/api/online-dictionaries', { headers: { cookie: cookiePair } })
+    ).json()
+    assert.deepEqual(initial, {
+      items: [
+        {
+          id: '2',
+          name: 'Cambridge',
+          faviconUrl: 'https://dictionary.cambridge.org/favicon.ico',
+          urlTemplate: 'https://dictionary.cambridge.org/dictionary/english/{w}'
+        },
+        {
+          id: '3',
+          name: 'BadScheme',
+          faviconUrl: 'https://example.com/favicon.ico',
+          urlTemplate: 'javascript:alert(%s)'
+        },
+        {
+          id: '1',
+          name: 'Collins',
+          faviconUrl: 'https://www.collinsdictionary.com/favicon.ico',
+          urlTemplate: 'https://www.collinsdictionary.com/dictionary/english/%s'
+        },
+        {
+          id: '4',
+          name: 'BadFavicon',
+          faviconUrl: 'javascript:void(0)',
+          urlTemplate: 'https://www.etymonline.com/word/%s'
+        }
+      ]
+    })
+
+    // 3. Live SQLite add/reorder/delete takes effect without restart
+    db.exec(`
+      DELETE FROM online_dictionary WHERE id = 4;
+      UPDATE online_dictionary SET sort_order = 0 WHERE id = 1;
+      UPDATE online_dictionary SET sort_order = 1 WHERE id = 2;
+      INSERT INTO online_dictionary (id, name, favicon_url, url_template, sort_order)
+      VALUES (5, 'Merriam-Webster', 'https://www.merriam-webster.com/favicon.ico', 'https://www.merriam-webster.com/dictionary/%s', 2);
+    `)
+
+    const updated = await (
+      await handle.app.request('/api/online-dictionaries', { headers: { cookie: cookiePair } })
+    ).json()
+    assert.deepEqual(
+      updated.items.map((item) => item.id),
+      ['1', '2', '3', '5']
+    )
+  } finally {
+    await handle.dispose()
+    db.close()
+    delete globalThis.__webServerNativeMock
     rmSync(rootDir, { recursive: true, force: true })
   }
 })

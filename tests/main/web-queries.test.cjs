@@ -221,3 +221,119 @@ test('useWebLogin mutation posts token to /api/auth/login', async (t) => {
     body: { token: 'PASS-2026' }
   })
 })
+
+test('useWebOnlineDictionaries fetches online dictionaries and surfaces 401 as UnauthorizedError', async (t) => {
+  const { getWebOnlineDictionaries } = await loadWebModule('api.ts')
+  const { useWebOnlineDictionaries, webQueryKeys } = await loadWebModule('queries.ts')
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, networkMode: 'always' } }
+  })
+  t.after(() => client.clear())
+
+  const previousFetch = globalThis.fetch
+  let mode = 'ok'
+  globalThis.fetch = async (url) => {
+    assert.equal(url, '/api/online-dictionaries')
+    if (mode === 'unauth') return jsonResponse({ error: '需要验证访问密码' }, 401)
+    return jsonResponse({
+      items: [
+        {
+          id: '1',
+          name: 'Cambridge',
+          faviconUrl: 'https://dictionary.cambridge.org/favicon.ico',
+          urlTemplate: 'https://dictionary.cambridge.org/dictionary/english/%s'
+        }
+      ]
+    })
+  }
+  t.after(() => {
+    globalThis.fetch = previousFetch
+  })
+
+  // Render hook via SSR to confirm wiring without throwing when disabled
+  let captured
+  function Harness() {
+    captured = useWebOnlineDictionaries(false)
+    return null
+  }
+  renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Harness)))
+  assert.equal(captured.data, undefined)
+
+  const items = await client.fetchQuery({
+    queryKey: webQueryKeys.onlineDictionaries,
+    queryFn: ({ signal }) => getWebOnlineDictionaries(signal)
+  })
+  assert.deepEqual(items, [
+    {
+      id: '1',
+      name: 'Cambridge',
+      faviconUrl: 'https://dictionary.cambridge.org/favicon.ico',
+      urlTemplate: 'https://dictionary.cambridge.org/dictionary/english/%s'
+    }
+  ])
+
+  mode = 'unauth'
+  await assert.rejects(() => getWebOnlineDictionaries(), { name: 'UnauthorizedError' })
+})
+
+test('resolveOnlineDictionaryLink fills template placeholders and rejects non-HTTP URLs', async () => {
+  const { resolveOnlineDictionaryLink } = await loadWebModule('api.ts')
+
+  const valid = resolveOnlineDictionaryLink(
+    {
+      id: '1',
+      name: 'Cambridge',
+      faviconUrl: 'https://dictionary.cambridge.org/favicon.ico',
+      urlTemplate: 'https://dictionary.cambridge.org/dictionary/english/%s'
+    },
+    'be blessed with'
+  )
+  assert.deepEqual(valid, {
+    dictionary: {
+      id: '1',
+      name: 'Cambridge',
+      faviconUrl: 'https://dictionary.cambridge.org/favicon.ico',
+      urlTemplate: 'https://dictionary.cambridge.org/dictionary/english/%s'
+    },
+    href: 'https://dictionary.cambridge.org/dictionary/english/be%20blessed%20with',
+    host: 'dictionary.cambridge.org'
+  })
+
+  const unicode = resolveOnlineDictionaryLink(
+    {
+      id: '2',
+      name: 'GlyphWiki',
+      faviconUrl: '',
+      urlTemplate: 'https://example.org/glyph/{uc_u}?cp={uc_d}&q={w}'
+    },
+    '兔'
+  )
+  assert.equal(unicode.href, 'https://example.org/glyph/U05154?cp=20820&q=%E5%85%94')
+  assert.equal(unicode.host, 'example.org')
+
+  assert.equal(
+    resolveOnlineDictionaryLink(
+      {
+        id: '3',
+        name: 'Unsafe',
+        faviconUrl: '',
+        urlTemplate: 'javascript:alert(%s)'
+      },
+      'bless'
+    ),
+    null
+  )
+
+  assert.equal(
+    resolveOnlineDictionaryLink(
+      {
+        id: '4',
+        name: 'EmptyTerm',
+        faviconUrl: '',
+        urlTemplate: 'https://example.org/?q=%s'
+      },
+      '   '
+    ),
+    null
+  )
+})

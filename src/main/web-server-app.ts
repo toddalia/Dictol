@@ -15,7 +15,8 @@ import {
   dictionaryFile,
   dictionaryGroup,
   dictionaryGroupMember,
-  dictionaryIndex
+  dictionaryIndex,
+  onlineDictionary
 } from './db/schema'
 import { withDidxAbortSignal } from './didx-query-service'
 import { buildRecordRequests } from './dictionary-records'
@@ -540,6 +541,22 @@ export function createWebDictionaryApp(options: WebServerAppOptions): WebDiction
       groupName: scope.groupName,
       dictionaryCount: scope.dictionaries.length
     })
+  })
+
+  // ── Online Dictionaries ──
+  app.get('/api/online-dictionaries', (c) => {
+    const rows = orm
+      .select({
+        id: onlineDictionary.id,
+        name: onlineDictionary.name,
+        faviconUrl: onlineDictionary.faviconUrl,
+        urlTemplate: onlineDictionary.urlTemplate
+      })
+      .from(onlineDictionary)
+      .orderBy(asc(onlineDictionary.sortOrder), asc(onlineDictionary.id))
+      .all()
+
+    return c.json({ items: rows.map((row) => ({ ...row, id: String(row.id) })) })
   })
 
   // ── Candidate Search ──

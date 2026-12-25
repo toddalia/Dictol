@@ -1,3 +1,5 @@
+import { fillDictionaryUrlTemplate } from '../../../shared/online-dictionary-template'
+
 export type AuthStatusResponse = {
   authRequired: boolean
   authenticated: boolean
@@ -6,6 +8,38 @@ export type AuthStatusResponse = {
 export type WebInfoResponse = {
   groupName: string | null
   dictionaryCount: number
+}
+
+export type WebOnlineDictionary = {
+  id: string
+  name: string
+  faviconUrl: string
+  urlTemplate: string
+}
+
+export type ResolvedOnlineDictionaryLink = {
+  dictionary: WebOnlineDictionary
+  href: string
+  host: string
+}
+
+export function resolveOnlineDictionaryLink(
+  dictionary: WebOnlineDictionary,
+  term: string
+): ResolvedOnlineDictionaryLink | null {
+  const normalizedTerm = term.trim()
+  if (!normalizedTerm) return null
+  try {
+    const url = new URL(fillDictionaryUrlTemplate(dictionary.urlTemplate, normalizedTerm))
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    return {
+      dictionary,
+      href: url.href,
+      host: url.host
+    }
+  } catch {
+    return null
+  }
 }
 
 export type WebSearchCandidate = {
@@ -79,6 +113,15 @@ export async function loginWithToken(token: string): Promise<void> {
 
 export function getWebInfo(signal?: AbortSignal): Promise<WebInfoResponse> {
   return fetchJson<WebInfoResponse>('/api/info', { signal })
+}
+
+export async function getWebOnlineDictionaries(
+  signal?: AbortSignal
+): Promise<WebOnlineDictionary[]> {
+  const data = await fetchJson<{ items: WebOnlineDictionary[] }>('/api/online-dictionaries', {
+    signal
+  })
+  return data.items
 }
 
 export async function searchCandidates(

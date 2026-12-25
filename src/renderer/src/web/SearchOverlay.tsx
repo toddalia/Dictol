@@ -149,9 +149,9 @@ export function SearchOverlay({
         <div className="mx-auto flex max-w-[760px] items-center gap-2">
           <div className="relative flex flex-1 items-center">
             {loading ? (
-              <LoaderCircle className="pointer-events-none absolute left-3 size-4 animate-spin text-muted-foreground" />
+              <LoaderCircle className="pointer-events-none absolute left-3.5 size-4 animate-spin text-muted-foreground" />
             ) : (
-              <Search className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-3.5 size-4 text-muted-foreground" />
             )}
             <Input
               ref={inputRef}
@@ -159,7 +159,7 @@ export function SearchOverlay({
               autoCapitalize="none"
               autoComplete="off"
               autoCorrect="off"
-              className="h-[42px] rounded-[10px] border-[var(--ring)] bg-card pl-9 pr-10 text-base shadow-none ring-2 ring-ring/20 focus-visible:ring-2 focus-visible:ring-ring/30"
+              className="h-[42px] rounded-full border-[var(--ring)] bg-card pl-10 pr-10 text-base shadow-none ring-2 ring-ring/20 focus-visible:ring-2 focus-visible:ring-ring/30"
               enterKeyHint="search"
               inputMode="search"
               onChange={(event) => {
@@ -204,7 +204,7 @@ export function SearchOverlay({
             {query.length > 0 && (
               <Button
                 aria-label="清空输入"
-                className="absolute right-1 size-8 rounded-lg text-muted-foreground hover:text-foreground"
+                className="absolute right-1.5 size-8 rounded-full text-muted-foreground hover:text-foreground"
                 onClick={() => {
                   submissionVersionRef.current += 1
                   setQuery('')

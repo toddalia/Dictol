@@ -10,6 +10,7 @@ import {
 import {
   getAuthStatus,
   getWebInfo,
+  getWebOnlineDictionaries,
   loginWithToken,
   lookupTerm,
   searchCandidates,
@@ -17,12 +18,14 @@ import {
   type AuthStatusResponse,
   type WebInfoResponse,
   type WebLookupEntry,
+  type WebOnlineDictionary,
   type WebSearchCandidate
 } from './api'
 
 export const webQueryKeys = {
   authStatus: ['web', 'auth-status'] as const,
   info: ['web', 'info'] as const,
+  onlineDictionaries: ['web', 'online-dictionaries'] as const,
   search: (query: string, limit: number) => ['web', 'search', query, limit] as const,
   lookup: (term: string) => ['web', 'lookup', term] as const
 }
@@ -55,6 +58,17 @@ export function useWebInfo(enabled: boolean): UseQueryResult<WebInfoResponse, Er
     queryKey: webQueryKeys.info,
     queryFn: ({ signal }) => getWebInfo(signal),
     enabled
+  })
+}
+
+export function useWebOnlineDictionaries(
+  enabled: boolean
+): UseQueryResult<WebOnlineDictionary[], Error> {
+  return useQuery({
+    queryKey: webQueryKeys.onlineDictionaries,
+    queryFn: ({ signal }) => getWebOnlineDictionaries(signal),
+    enabled,
+    refetchOnWindowFocus: true
   })
 }
 

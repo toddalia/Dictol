@@ -1,10 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Clock, LoaderCircle, Search, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Clock, Globe2, LoaderCircle, Search, X } from 'lucide-react'
 
 import appIconUrl from '@/assets/icon_320x320.png'
 import { Button } from '@/components/ui/button'
-import { createAggregateIframeUrl, UnauthorizedError } from './api'
+import {
+  createAggregateIframeUrl,
+  resolveOnlineDictionaryLink,
+  UnauthorizedError,
+  type ResolvedOnlineDictionaryLink
+} from './api'
 import { AuthGate } from './AuthGate'
 import { DictionaryDirectoryDrawer } from './DictionaryDirectoryDrawer'
 import {
@@ -13,10 +18,12 @@ import {
   recordLocalHistory,
   removeLocalHistoryItem
 } from './history'
+import { OnlineDictionaryDrawer } from './OnlineDictionaryDrawer'
 import {
   useWebAuthStatus,
   useWebInfo,
   useWebLookup,
+  useWebOnlineDictionaries,
   webQueryKeys,
   type WebLookupResult
 } from './queries'
@@ -72,6 +79,7 @@ export function WebDictionaryApp(): React.JSX.Element {
     dictionaryId: string
   } | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [onlineDrawerOpen, setOnlineDrawerOpen] = useState(false)
   const [searchSession, setSearchSession] = useState<{
     open: boolean
     id: number
@@ -94,7 +102,19 @@ export function WebDictionaryApp(): React.JSX.Element {
       ? 'required'
       : 'ready'
   const infoQuery = useWebInfo(authState === 'ready')
+  const onlineDictionariesQuery = useWebOnlineDictionaries(
+    authState === 'ready' && Boolean(activeTerm)
+  )
   const lookupQuery = useWebLookup(activeTerm, authState === 'ready')
+
+  const onlineLinks = useMemo<ResolvedOnlineDictionaryLink[]>(() => {
+    const items = onlineDictionariesQuery.data ?? []
+    if (!activeTerm || items.length === 0) return []
+    return items.flatMap((dictionary) => {
+      const resolved = resolveOnlineDictionaryLink(dictionary, activeTerm)
+      return resolved ? [resolved] : []
+    })
+  }, [activeTerm, onlineDictionariesQuery.data])
 
   const lookupResult = activeTerm && !lookupQuery.isError ? (lookupQuery.data ?? null) : null
   const displayedTerm = lookupResult?.term ?? activeTerm
@@ -109,10 +129,12 @@ export function WebDictionaryApp(): React.JSX.Element {
       authenticated: false
     })
     queryClient.removeQueries({ queryKey: webQueryKeys.info })
+    queryClient.removeQueries({ queryKey: webQueryKeys.onlineDictionaries })
     queryClient.removeQueries({ queryKey: ['web', 'search'] })
     queryClient.removeQueries({ queryKey: ['web', 'lookup'] })
     setSearchSession((prev) => ({ ...prev, open: false }))
     setDrawerOpen(false)
+    setOnlineDrawerOpen(false)
   }, [queryClient])
 
   const handleAuthenticated = useCallback(() => {
@@ -121,6 +143,7 @@ export function WebDictionaryApp(): React.JSX.Element {
       authenticated: true
     })
     void queryClient.invalidateQueries({ queryKey: webQueryKeys.info })
+    void queryClient.invalidateQueries({ queryKey: webQueryKeys.onlineDictionaries })
     void queryClient.invalidateQueries({ queryKey: ['web', 'search'] })
     void queryClient.invalidateQueries({ queryKey: ['web', 'lookup'] })
   }, [queryClient])
@@ -164,6 +187,7 @@ export function WebDictionaryApp(): React.JSX.Element {
       const term = rawTerm.trim()
       setSearchSession((prev) => ({ ...prev, open: false }))
       setDrawerOpen(false)
+      setOnlineDrawerOpen(false)
       window.scrollTo({ top: 0, behavior: 'instant' })
       if (!term) {
         setActiveTerm('')
@@ -191,6 +215,7 @@ export function WebDictionaryApp(): React.JSX.Element {
       const { term, anchor } = readQueryFromLocation()
       setSearchSession((prev) => ({ ...prev, open: false }))
       setDrawerOpen(false)
+      setOnlineDrawerOpen(false)
       window.scrollTo({ top: 0, behavior: 'instant' })
       setActiveTerm(term)
       setActiveAnchor(anchor)
@@ -328,6 +353,7 @@ export function WebDictionaryApp(): React.JSX.Element {
 
   const openSearchOverlay = (initial: string, selectText: boolean): void => {
     setDrawerOpen(false)
+    setOnlineDrawerOpen(false)
     setSearchSession((prev) => ({
       open: true,
       id: prev.id + 1,
@@ -424,7 +450,7 @@ export function WebDictionaryApp(): React.JSX.Element {
             <div className="mx-auto max-w-[760px]">
               <button
                 aria-label="打开查词搜索"
-                className="flex h-12 w-full items-center gap-2.5 rounded-[10px] border border-[var(--border-strong)] bg-card px-3.5 text-left text-[15px] text-muted-foreground transition-colors hover:border-ring active:bg-[var(--surface-hover)]"
+                className="flex h-12 w-full items-center gap-2.5 rounded-full border border-[var(--border-strong)] bg-card px-4 text-left text-[15px] text-muted-foreground transition-colors hover:border-ring active:bg-[var(--surface-hover)]"
                 onClick={() => openSearchOverlay('', false)}
                 type="button"
               >
@@ -489,7 +515,7 @@ export function WebDictionaryApp(): React.JSX.Element {
             className="sticky top-0 z-30 border-b border-border bg-[var(--surface-toolbar)]/95 px-3 py-2 pt-[calc(0.5rem+env(safe-area-inset-top))] backdrop-blur-sm"
           >
             <div className="mx-auto flex max-w-[760px] items-center gap-1.5">
-              <div className="flex h-[42px] min-w-0 flex-1 items-center gap-1 rounded-[10px] border border-[var(--border-strong)] bg-card pl-3 pr-1 transition-colors hover:border-ring">
+              <div className="flex h-[42px] min-w-0 flex-1 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-card pl-3.5 pr-1.5 transition-colors hover:border-ring">
                 <button
                   aria-label="修改搜索词"
                   className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
@@ -503,7 +529,7 @@ export function WebDictionaryApp(): React.JSX.Element {
                 </button>
                 <Button
                   aria-label="清空并搜索新词"
-                  className="size-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+                  className="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
                   onClick={() => openSearchOverlay('', false)}
                   size="icon"
                   title="清空并搜索新词"
@@ -513,6 +539,29 @@ export function WebDictionaryApp(): React.JSX.Element {
                   <X className="size-4" />
                 </Button>
               </div>
+
+              {onlineLinks.length > 0 && (
+                <Button
+                  aria-expanded={onlineDrawerOpen}
+                  aria-haspopup="dialog"
+                  aria-label="打开在线词典"
+                  className={`size-[42px] shrink-0 rounded-full border shadow-none transition-colors ${
+                    onlineDrawerOpen
+                      ? 'border-primary bg-[var(--accent-soft)] text-primary hover:bg-[var(--accent-soft)] hover:text-primary'
+                      : 'border-[var(--border-strong)] bg-card text-foreground hover:border-ring hover:bg-[var(--surface-hover)]'
+                  }`}
+                  onClick={() => {
+                    setDrawerOpen(false)
+                    setOnlineDrawerOpen((prev) => !prev)
+                  }}
+                  size="icon"
+                  title="在线词典"
+                  type="button"
+                  variant="ghost"
+                >
+                  <Globe2 className="size-[18px]" />
+                </Button>
+              )}
             </div>
 
             {(isLookupLoading || isIframeLoading) && (
@@ -600,9 +649,22 @@ export function WebDictionaryApp(): React.JSX.Element {
           <DictionaryDirectoryDrawer
             activeDictionaryId={activeDictionaryId}
             dictionaries={matchedDictionaries}
-            onOpenChange={setDrawerOpen}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setOnlineDrawerOpen(false)
+              setDrawerOpen(nextOpen)
+            }}
             onSelectDictionary={handleJumpToDictionary}
             open={drawerOpen}
+          />
+
+          <OnlineDictionaryDrawer
+            links={onlineLinks}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setDrawerOpen(false)
+              setOnlineDrawerOpen(nextOpen)
+            }}
+            open={onlineDrawerOpen}
+            term={activeTerm}
           />
         </>
       )}
