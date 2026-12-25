@@ -20,4 +20,6 @@
 - 通过 Ruby `YAML.load_file` 校验 `.github/workflows/release.yml` 与 `electron-builder.yml` 语法及解析结构，确认无语法错误。
 - 在主工作区运行 `node --test tests/build/build-pipeline.test.mjs tests/build/release-workflow.test.mjs`：31/31 项全部通过。
 - 对改动文件运行 `npx prettier --check`，并对 `tests/build/release-workflow.test.mjs` 运行 `npx eslint --max-warnings 0` 与 `git diff --check`：全部通过。
-- 首次 GitHub Actions 干跑（run `51712660353`）三平台构建与校验全部通过；因当时同时上传了 `.dmg` 与 `-mac.zip` 导致 macOS Artifact 体积翻倍（269 MB / 284 MB），2026-12-25 调整为仅打包并发布 `.dmg`，待在 GitHub Actions 再次验证干跑与正式发布。
+- 首次 GitHub Actions 干跑（run `51712660353`）三平台构建与校验全部通过；因当时同时上传了 `.dmg` 与 `-mac.zip` 导致 macOS Artifact 体积翻倍（269 MB / 284 MB），2026-12-25 调整为仅打包并发布 `.dmg`。
+- 调整后 GitHub Actions 干跑（run `51733194618`，commit `7cd9442`）三平台构建与校验全部通过，总耗时 8 分 42 秒，`release-assets-mac-arm64`（135 MB）与 `release-assets-mac-x64`（143 MB）体积恢复正常。
+- 2026-12-25 实测确认可通过该 workflow 成功发布 GitHub Release，端到端验收完成。
