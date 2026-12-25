@@ -265,6 +265,7 @@ mac:
     - '!node_modules/@img/sharp-libvips-linux*/**'
     - node_modules/@img/sharp-darwin-*/**
     - node_modules/@img/sharp-libvips-darwin-*/**
+  target: ['dmg']
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
 npmRebuild: false

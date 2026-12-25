@@ -128,11 +128,15 @@ npm run build:win       # 打包 Windows
 - [x] 改善 OCR 识别效果
 - [x] 提供局域网 Web 服务共享
 - [x] 支持 Hunspell
-- [ ] 改善搜索候选词性能
-- [ ] 添加生词卡（包含笔记和摘抄例句）
+- [ ] web 服务支持AI对话，在线词典链接
+- [ ] 支持 codex cli作为翻译 provider
+- [ ] 生词卡浏览, 用于复习生词本（包含笔记和摘抄例句）
+- [ ] 简繁通查(目前倾向于goldendict-ng的Opencc方案)
+- [ ] 支持 starDict，为支持多格式铺路
 - [ ] 适配词典深色模式
-- [ ] 管理 AI 服务商与 Prompt
 - [ ] 整合 OCR 服务商
+- [ ] 新的索引格式
+- [ ] 管理 AI 服务商与 Prompt
 
 ## 捐赠
 

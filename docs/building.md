@@ -95,7 +95,7 @@ macOS 延续现有 ad-hoc 签名，不需要发布证书，也不进行 Develope
 
 ### 发布产物
 
-- `dictol-<version>-arm64.dmg`、`dictol-<version>-arm64-mac.zip`
-- `dictol-<version>-x64.dmg`、`dictol-<version>-x64-mac.zip`
+- `dictol-<version>-arm64.dmg`
+- `dictol-<version>-x64.dmg`
 - `dictol-<version>-x64-setup.exe`
 - `SHA256SUMS.txt`

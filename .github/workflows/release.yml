@@ -207,7 +207,7 @@ jobs:
           WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
         run: npm run build:electron -- --platform win --arch ${{ matrix.arch }} -- --publish never
 
-      - name: Verify macOS installers
+      - name: Verify macOS installer
         if: matrix.platform == 'mac'
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
@@ -215,12 +215,9 @@ jobs:
         run: |
           set -euo pipefail
           dmg="dist/dictol-${APP_VERSION}-${TARGET_ARCH}.dmg"
-          zip_file="dist/dictol-${APP_VERSION}-${TARGET_ARCH}-mac.zip"
           test -s "$dmg"
-          test -s "$zip_file"
           hdiutil verify "$dmg"
-          unzip -tq "$zip_file"
-          ls -lh "$dmg" "$zip_file"
+          ls -lh "$dmg"
 
       - name: Verify Windows installer
         if: matrix.platform == 'win'
@@ -261,9 +258,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release-assets-${{ matrix.target_id }}
-          path: |
-            dist/dictol-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.dmg
-            dist/dictol-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}-mac.zip
+          path: dist/dictol-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.dmg
           if-no-files-found: error
           retention-days: 14
 
@@ -299,9 +294,7 @@ jobs:
           cd release-assets
           expected=(
             "dictol-${APP_VERSION}-arm64.dmg"
-            "dictol-${APP_VERSION}-arm64-mac.zip"
             "dictol-${APP_VERSION}-x64.dmg"
-            "dictol-${APP_VERSION}-x64-mac.zip"
             "dictol-${APP_VERSION}-x64-setup.exe"
           )
           for file in "${expected[@]}"; do
@@ -327,9 +320,7 @@ jobs:
           set -euo pipefail
           assets=(
             "release-assets/dictol-${APP_VERSION}-arm64.dmg"
-            "release-assets/dictol-${APP_VERSION}-arm64-mac.zip"
             "release-assets/dictol-${APP_VERSION}-x64.dmg"
-            "release-assets/dictol-${APP_VERSION}-x64-mac.zip"
             "release-assets/dictol-${APP_VERSION}-x64-setup.exe"
             "release-assets/SHA256SUMS.txt"
           )

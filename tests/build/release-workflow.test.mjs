@@ -97,13 +97,10 @@ test('release workflow checks Windows signing secret upfront and cleans up tempo
 
 test('release workflow asset names match package.json and electron-builder.yml patterns', () => {
   assert.equal(packageJson.name, 'dictol')
+  assert.match(builderConfig, /mac:[\s\S]*?\n {2}target:\s*\['dmg'\]/)
   assert.match(
     builderConfig,
     /dmg:\n {2}artifactName:\s*\$\{name\}-\$\{version\}-\$\{arch\}\.\$\{ext\}/
-  )
-  assert.match(
-    builderConfig,
-    /mac:[\s\S]*?artifactName:\s*\$\{name\}-\$\{version\}-\$\{arch\}-mac\.\$\{ext\}/
   )
   assert.match(
     builderConfig,
@@ -112,13 +109,12 @@ test('release workflow asset names match package.json and electron-builder.yml p
 
   for (const expectedAsset of [
     'dictol-${APP_VERSION}-arm64.dmg',
-    'dictol-${APP_VERSION}-arm64-mac.zip',
     'dictol-${APP_VERSION}-x64.dmg',
-    'dictol-${APP_VERSION}-x64-mac.zip',
     'dictol-${APP_VERSION}-x64-setup.exe'
   ]) {
     assert.ok(workflowText.includes(expectedAsset), `Missing expected asset: ${expectedAsset}`)
   }
+  assert.ok(!workflowText.includes('-mac.zip'), 'macOS zip artifacts should not be published')
   assert.ok(workflowText.includes('SHA256SUMS.txt'))
 })
 
