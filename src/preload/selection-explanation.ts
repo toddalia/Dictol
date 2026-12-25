@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { createTtsPlayback } from './tts'
-import { getSelectionSurfaceChromeMaterial } from '../shared/window-chrome'
+import { getSelectionSurfaceChromeMaterial, hasNativeRoundedWindow } from '../shared/window-chrome'
 
 import type { SelectionExplanationPayload } from '../shared/selection-explanation'
 
@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld(
   'dictolSelectionExplanation',
   Object.freeze({
     tts: createTtsPlayback(),
-    nativeRoundedWindow: process.platform === 'darwin',
+    nativeRoundedWindow: hasNativeRoundedWindow(process.platform, process.getSystemVersion()),
     chromeMaterial: getSelectionSurfaceChromeMaterial(process.platform, process.getSystemVersion()),
     onHide: (callback: () => void): (() => void) => {
       const listener = (): void => callback()

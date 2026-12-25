@@ -18,6 +18,7 @@ declare global {
   interface Window {
     dictolSelectionTranslation: {
       tts: TtsPlayback
+      nativeRoundedWindow: boolean
       chromeMaterial: SelectionSurfaceChromeMaterial
       onUpdate: (callback: (payload: SelectionTranslationPayload) => void) => () => void
       getConfig: () => Promise<TranslationPublicConfig | null>
@@ -47,6 +48,7 @@ export function SelectionTranslationApp(): React.JSX.Element {
     <SelectionTranslationWorkbench
       api={window.dictolSelectionTranslation}
       key={selection?.version ?? 0}
+      nativeRoundedWindow={window.dictolSelectionTranslation.nativeRoundedWindow}
       onClose={() => window.dictolSelectionTranslation.close()}
       onTogglePin={window.dictolSelectionTranslation.togglePin}
       selection={selection}

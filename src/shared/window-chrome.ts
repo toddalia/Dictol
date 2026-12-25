@@ -3,8 +3,18 @@ export const MAIN_WINDOW_TITLEBAR_CONTROL_HEIGHT = 30
 
 export type SelectionSurfaceChromeMaterial = 'glass' | 'vibrancy' | 'acrylic' | null
 
+function getWindowsBuildNumber(systemVersion: string): number {
+  const build = Number(systemVersion.split('.')[2])
+  return Number.isFinite(build) ? build : 0
+}
+
 function supportsWindowsSystemBackdrop(platform: NodeJS.Platform, systemVersion: string): boolean {
-  return platform === 'win32' && Number(systemVersion.split('.')[2]) >= 22621
+  return platform === 'win32' && getWindowsBuildNumber(systemVersion) >= 22621
+}
+
+export function hasNativeRoundedWindow(platform: NodeJS.Platform, systemVersion: string): boolean {
+  if (platform === 'darwin') return true
+  return platform === 'win32' && getWindowsBuildNumber(systemVersion) >= 22000
 }
 
 export function isMacosLiquidGlassVersion(

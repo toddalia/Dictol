@@ -6,6 +6,17 @@ body,
   min-height: 0;
 }
 
+.selection-translation-window {
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.selection-translation-window.native-rounded-window {
+  border: 0;
+}
+
 :root[data-chrome-material] .selection-translation-window {
   background: var(--window-chrome-background);
 }

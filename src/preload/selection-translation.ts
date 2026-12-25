@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { createTtsPlayback } from './tts'
-import { getSelectionSurfaceChromeMaterial } from '../shared/window-chrome'
+import { getSelectionSurfaceChromeMaterial, hasNativeRoundedWindow } from '../shared/window-chrome'
 import type {
   SelectionTranslationPayload,
   TranslationEvent,
@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld(
   'dictolSelectionTranslation',
   Object.freeze({
     tts: createTtsPlayback(),
+    nativeRoundedWindow: hasNativeRoundedWindow(process.platform, process.getSystemVersion()),
     chromeMaterial: getSelectionSurfaceChromeMaterial(process.platform, process.getSystemVersion()),
     onUpdate: (callback: (payload: SelectionTranslationPayload) => void): (() => void) => {
       subscribers.add(callback)

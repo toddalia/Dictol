@@ -38,6 +38,7 @@ type TranslationBatch = {
 
 type Props = {
   api: TranslationApi
+  nativeRoundedWindow?: boolean
   selection?: SelectionTranslationPayload
   onClose: () => void
   onTogglePin: () => Promise<boolean>
@@ -46,6 +47,7 @@ type Props = {
 
 export function SelectionTranslationWorkbench({
   api,
+  nativeRoundedWindow = false,
   selection,
   onClose,
   onTogglePin,
@@ -149,7 +151,7 @@ export function SelectionTranslationWorkbench({
       frame = requestAnimationFrame(() => {
         setDesiredHeight(
           selection.version,
-          Math.ceil(header.offsetHeight + content.scrollHeight + 16)
+          Math.ceil(header.offsetHeight + content.scrollHeight + (nativeRoundedWindow ? 16 : 18))
         )
       })
     }
@@ -161,7 +163,7 @@ export function SelectionTranslationWorkbench({
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  }, [selection, setDesiredHeight])
+  }, [nativeRoundedWindow, selection, setDesiredHeight])
 
   const settle = useCallback((version: number): void => {
     if (version !== batchVersionRef.current) return
@@ -210,7 +212,9 @@ export function SelectionTranslationWorkbench({
   }
 
   return (
-    <section className="selection-translation-window flex h-full min-h-0 flex-col bg-background">
+    <section
+      className={`selection-translation-window${nativeRoundedWindow ? ' native-rounded-window' : ''} flex h-full min-h-0 flex-col bg-background`}
+    >
       <header
         className="drag-region flex shrink-0 items-center justify-between px-2.5 py-1"
         ref={headerRef}

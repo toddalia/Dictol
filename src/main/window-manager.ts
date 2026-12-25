@@ -13,6 +13,7 @@ import {
 import {
   getMainWindowChromeMaterial,
   getSelectionSurfaceChromeMaterial,
+  hasNativeRoundedWindow,
   MAIN_WINDOW_TITLEBAR_HEIGHT
 } from '../shared/window-chrome'
 import { DICTIONARY_SESSION_PARTITION, EMBED_BROWSER_SESSION_PARTITION } from './entry-assets'
@@ -66,6 +67,10 @@ export class WindowManager {
     process.getSystemVersion()
   )
   private readonly selectionChromeMaterial = getSelectionSurfaceChromeMaterial(
+    process.platform,
+    process.getSystemVersion()
+  )
+  private readonly selectionNativeRoundedWindow = hasNativeRoundedWindow(
     process.platform,
     process.getSystemVersion()
   )
@@ -417,12 +422,13 @@ export class WindowManager {
     this.ensureNativeAppearanceObserver()
     const updateViewBounds = (): void => {
       const [width, height] = window.getContentSize()
+      const inset = this.selectionNativeRoundedWindow ? 0 : 1
       const viewTop =
+        inset +
         SELECTION_EXPLANATION_HEADER_HEIGHT +
         (this.selectionExplanationSwitcherVisible
           ? SELECTION_EXPLANATION_DICTIONARY_SWITCHER_HEIGHT
           : 0)
-      const inset = this.selectionLiquidGlassEnabled ? 0 : 1
       view.setBounds({
         x: inset,
         y: viewTop,
