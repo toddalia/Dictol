@@ -76,3 +76,26 @@ macOS 延续现有 ad-hoc 签名，不需要发布证书，也不进行 Develope
 原生符号剥离由编译配置控制，打包阶段不额外调用 strip。打包钩子 scripts/strip-macos-signatures.mjs 的现有职责是裁剪、校验以及 macOS ad-hoc 签名。
 
 构建默认使用 Electron 镜像，可通过 ELECTRON_MIRROR 覆盖。
+
+## GitHub Releases 自动发布
+
+仓库提供 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，用于在 GitHub Actions 上并行编译 macOS（arm64 / x64）和 Windows（x64）安装包，并在三个目标全部通过校验后统一发布到 GitHub Releases。
+
+### 触发方式
+
+- **推送版本标签**：更新 `package.json` 的 `version` 后推送匹配的 `v<version>` 标签（例如 `v0.4.6` 或 `v0.4.6-beta.1`），自动执行构建并创建或更新对应 Release；含 `-` 的版本号会自动标记为 Prerelease。若标签与 `package.json` 版本号不一致，工作流会在前置校验阶段立即失败。
+- **手动触发（`workflow_dispatch`）**：在 GitHub Actions 页面手动运行 `Release` 工作流。默认 `publish: false`（仅编译、校验并上传 workflow artifacts，不创建 Release，适合发版前验证）；勾选 `publish: true` 时可创建或更新 Release（默认 `draft: true`）。
+
+### 运行环境与所需 Secrets
+
+- **macOS（arm64 / x64）**：运行在 `macos-26`（自带 Xcode 26 / macOS 26 SDK 与 Swift 6.2），延用 ad-hoc 签名，无需额外 Secrets。
+- **Windows（x64）**：运行在 `windows-2025`，需在仓库 **Settings → Secrets and variables → Actions** 配置：
+  - `WIN_CSC_PASSWORD`（必需）：Windows 代码签名证书密码。
+  - `WIN_CSC_FILE_BASE64`（可选）：Base64 编码的 `.pfx` 证书内容；未配置时默认使用仓库中的 `build/codesign.pfx`。
+
+### 发布产物
+
+- `dictol-<version>-arm64.dmg`、`dictol-<version>-arm64-mac.zip`
+- `dictol-<version>-x64.dmg`、`dictol-<version>-x64-mac.zip`
+- `dictol-<version>-x64-setup.exe`
+- `SHA256SUMS.txt`

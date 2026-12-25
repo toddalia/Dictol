@@ -1,0 +1,356 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create or update the GitHub Release after building
+        type: boolean
+        default: false
+      draft:
+        description: Create the GitHub Release as a draft (when publish is enabled)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Validate version and release inputs
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs')
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+          const version = typeof pkg.version === 'string' ? pkg.version.trim() : ''
+          if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+            throw new Error(`Invalid package.json version: ${JSON.stringify(pkg.version)}`)
+          }
+
+          const expectedTag = `v${version}`
+          const isTagPush = process.env.EVENT_NAME === 'push'
+          if (isTagPush && process.env.REF_NAME !== expectedTag) {
+            throw new Error(
+              `Tag ${process.env.REF_NAME} does not match package.json version ${version} (expected ${expectedTag}).`
+            )
+          }
+
+          const shouldPublish = isTagPush || process.env.INPUT_PUBLISH === 'true'
+          const draft = !isTagPush && process.env.INPUT_DRAFT === 'true'
+          const isPrerelease = version.includes('-')
+
+          const outputLines = [
+            `version=${version}`,
+            `tag=${expectedTag}`,
+            `is_prerelease=${isPrerelease}`,
+            `should_publish=${shouldPublish}`,
+            `draft=${draft}`
+          ]
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `${outputLines.join('\n')}\n`)
+          console.log(outputLines.join('\n'))
+          EOF
+
+  build:
+    name: Build (${{ matrix.target_id }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_id: mac-arm64
+            os: macos-26
+            platform: mac
+            arch: arm64
+            rust_target: aarch64-apple-darwin
+          - target_id: mac-x64
+            os: macos-26
+            platform: mac
+            arch: x64
+            rust_target: x86_64-apple-darwin
+          - target_id: win-x64
+            os: windows-2025
+            platform: win
+            arch: x64
+            rust_target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare Windows signing configuration
+        if: matrix.platform == 'win'
+        env:
+          WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
+          WIN_CSC_FILE_BASE64: ${{ secrets.WIN_CSC_FILE_BASE64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_PASSWORD)) {
+            throw 'Missing required secret WIN_CSC_PASSWORD for Windows code signing.'
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_FILE_BASE64)) {
+            $certPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CSC_FILE_BASE64.Trim()))
+            "WIN_CSC_FILE=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host 'Loaded Windows signing certificate from WIN_CSC_FILE_BASE64 secret.'
+          } elseif (-not (Test-Path 'build/codesign.pfx')) {
+            throw 'Windows signing certificate not found at build/codesign.pfx and WIN_CSC_FILE_BASE64 is not set.'
+          } else {
+            Write-Host 'Using repository Windows signing certificate at build/codesign.pfx.'
+          }
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Set up Rust toolchain (macOS)
+        if: matrix.platform == 'mac'
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add "$RUST_TARGET"
+
+      - name: Set up Rust toolchain (Windows)
+        if: matrix.platform == 'win'
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add $env:RUST_TARGET
+
+      - name: Cache Cargo registry and native targets
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/mdict/target
+            native/accessibility/windows/target
+            native/ocr/windows/target
+          key: ${{ runner.os }}-${{ matrix.target_id }}-cargo-${{ hashFiles('native/**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target_id }}-cargo-
+
+      - name: Print toolchain versions (macOS)
+        if: matrix.platform == 'mac'
+        run: |
+          node -v
+          npm -v
+          rustc -V
+          cargo -V
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swiftc --version
+
+      - name: Print toolchain versions (Windows)
+        if: matrix.platform == 'win'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node -v
+          npm -v
+          rustc -V
+          cargo -V
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build native dependencies
+        run: npm run build:native -- --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
+
+      - name: Build and package macOS app
+        if: matrix.platform == 'mac'
+        run: npm run build:electron -- --platform mac --arch ${{ matrix.arch }} -- --publish never
+
+      - name: Build and package Windows app
+        if: matrix.platform == 'win'
+        env:
+          WIN_CSC_PASSWORD: ${{ secrets.WIN_CSC_PASSWORD }}
+        run: npm run build:electron -- --platform win --arch ${{ matrix.arch }} -- --publish never
+
+      - name: Verify macOS installers
+        if: matrix.platform == 'mac'
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          dmg="dist/dictol-${APP_VERSION}-${TARGET_ARCH}.dmg"
+          zip_file="dist/dictol-${APP_VERSION}-${TARGET_ARCH}-mac.zip"
+          test -s "$dmg"
+          test -s "$zip_file"
+          hdiutil verify "$dmg"
+          unzip -tq "$zip_file"
+          ls -lh "$dmg" "$zip_file"
+
+      - name: Verify Windows installer
+        if: matrix.platform == 'win'
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          $installer = "dist/dictol-$($env:APP_VERSION)-$($env:TARGET_ARCH)-setup.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Expected Windows installer not found: $installer"
+          }
+          $item = Get-Item $installer
+          if ($item.Length -le 0) {
+            throw "Windows installer is empty: $installer"
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $installer
+          if ($null -eq $sig.SignerCertificate) {
+            throw "Windows installer is missing a signing certificate: $installer (status=$($sig.Status))"
+          }
+          if ($sig.Status -eq 'NotSigned' -or $sig.Status -eq 'HashMismatch') {
+            throw "Windows installer signature verification failed: $installer (status=$($sig.Status))"
+          }
+          if ($null -eq $sig.TimeStamperCertificate) {
+            throw "Windows installer signature is missing a timestamp: $installer"
+          }
+          Write-Host "Verified Windows installer: $($item.Name) ($($item.Length) bytes, status=$($sig.Status))"
+
+      - name: Clean up temporary Windows signing certificate
+        if: always() && matrix.platform == 'win'
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          if (Test-Path $certPath) {
+            Remove-Item -Force $certPath
+          }
+
+      - name: Upload macOS release assets
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ matrix.target_id }}
+          path: |
+            dist/dictol-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.dmg
+            dist/dictol-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}-mac.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows release assets
+        if: matrix.platform == 'win'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ matrix.target_id }}
+          path: dist/dictol-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-assets-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify asset set and generate SHA256SUMS.txt
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          expected=(
+            "dictol-${APP_VERSION}-arm64.dmg"
+            "dictol-${APP_VERSION}-arm64-mac.zip"
+            "dictol-${APP_VERSION}-x64.dmg"
+            "dictol-${APP_VERSION}-x64-mac.zip"
+            "dictol-${APP_VERSION}-x64-setup.exe"
+          )
+          for file in "${expected[@]}"; do
+            if [ ! -s "$file" ]; then
+              echo "Missing or empty release asset: $file" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${expected[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          IS_DRAFT: ${{ needs.prepare.outputs.draft }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "release-assets/dictol-${APP_VERSION}-arm64.dmg"
+            "release-assets/dictol-${APP_VERSION}-arm64-mac.zip"
+            "release-assets/dictol-${APP_VERSION}-x64.dmg"
+            "release-assets/dictol-${APP_VERSION}-x64-mac.zip"
+            "release-assets/dictol-${APP_VERSION}-x64-setup.exe"
+            "release-assets/SHA256SUMS.txt"
+          )
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            args=(
+              release create "$RELEASE_TAG"
+              "${assets[@]}"
+              --title "$RELEASE_TAG"
+              --generate-notes
+            )
+            if [ "$EVENT_NAME" != "push" ]; then
+              args+=(--target "$TARGET_SHA")
+            fi
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            if [ "$IS_DRAFT" = "true" ]; then
+              args+=(--draft)
+            fi
+            gh "${args[@]}"
+          fi
