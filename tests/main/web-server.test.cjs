@@ -360,7 +360,7 @@ test('concatenated-entry web target rewrites CSS, media, sound://, file://, and 
     { target: 'web' }
   )
 
-  assert.match(html, /href="\/api\/dict\/7\/oald\.css\?dictol-aggregate=1&amp;v=4"/)
+  assert.match(html, /href="\/api\/dict\/7\/oald\.css\?dictol-aggregate=1&amp;v=5"/)
   assert.match(html, /src="\/api\/dict\/7\/pics\/bird\.png"/)
   assert.match(html, /href="\/api\/dict\/7\/uk\/wren\.mp3"/)
   assert.match(html, /data-dictol-audio="1"/)
@@ -385,7 +385,7 @@ test('concatenated-entry web target rewrites CSS, media, sound://, file://, and 
     7,
     { target: 'web' }
   )
-  assert.match(scopedExternal, /sub\.css\?dictol-aggregate=1&v=4/)
+  assert.match(scopedExternal, /sub\.css\?dictol-aggregate=1&v=5/)
   assert.match(scopedExternal, /\.dictol-body-7 \.title/)
 
   const viewportCssInput = `

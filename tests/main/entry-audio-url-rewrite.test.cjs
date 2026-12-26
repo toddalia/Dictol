@@ -490,17 +490,18 @@ test('plain fragments retain direct children and use the same scoped external st
     assert.doesNotMatch(html, /<dictol-(html|body)/)
     assert.equal(
       html.match(
-        /href="dictol-entry:\/\/dictionary-7.dictol\/css\/main.css\?dictol-aggregate=1&amp;dictol-css=4"/g
+        /href="dictol-entry:\/\/dictionary-7.dictol\/css\/main.css\?dictol-aggregate=1&amp;dictol-css=5"/g
       )?.length,
       2
     )
   }
 })
 
-test('invalid scoped CSS cannot leak unscoped rules to adjacent dictionaries', async (t) => {
+test('CSS rewriting preserves unparsable stylesheets and skips individual invalid selectors', async (t) => {
   const { rewriteDictionaryCss } = await loadModules()
   t.mock.method(console, 'warn', () => undefined)
-  assert.equal(rewriteDictionaryCss('.word{color:red} .broken {', 7), '')
+  const malformed = '.word{color:red} .broken {'
+  assert.equal(rewriteDictionaryCss(malformed, 7), malformed)
   const partial = rewriteDictionaryCss('.word{color:red} .broken]{color:blue}', 7)
   assert.match(partial, /\.dictol-dictionary-7 .word/)
   assert.doesNotMatch(partial, /blue/)

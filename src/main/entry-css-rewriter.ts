@@ -61,8 +61,8 @@ export function rewriteDictionaryCss(
 
     return root.toString()
   } catch (error) {
-    console.warn('Skipping dictionary CSS that could not be scoped', { dictionaryId, error })
-    return ''
+    console.warn('Failed to scope dictionary CSS, keeping original CSS', { dictionaryId, error })
+    return css
   }
 }
 

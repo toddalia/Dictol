@@ -334,7 +334,7 @@ function parseUrl(value: string): URL | null {
 }
 
 export type EntryRewriteTarget = 'electron' | 'web'
-const CSS_TRANSFORM_VERSION = '4'
+const CSS_TRANSFORM_VERSION = '5'
 
 export function rewriteResourceHref(
   href: string,
