@@ -2,10 +2,6 @@
   <img src="build/icon.png" width="128" alt="Dictol 应用图标" />
 </p>
 
-<p align="center">
-  <a href="https://github.com/manxingxing/dictol/releases"><img src="https://img.shields.io/github/downloads/manxingxing/dictol/total?label=downloads" alt="GitHub release downloads" /></a>
-</p>
-
 <h1 align="center">Dictol</h1>
 
 一款基于 Electron 的桌面词典应用。Dictol 将本地 MDX/MDD 词典、在线词典和可选的 AI 服务放进同一个查词工作区，并提供跨应用划词、文本翻译、生词本等功能。
@@ -84,75 +80,7 @@
   </tr>
 </table>
 
+## 开源协议与商标声明
 
-## Hunspell 词形还原
-
-在「词典库 → Hunspell 词形还原」中添加 `.aff`，并在同一目录保留同名 `.dic`。如果使用 GoldenDict-ng 定制版生成的 `goldendict-morphology-bundle`，请选择 `.bundle.json` 清单，并保留它引用的规则文件。规则可随时停用或移除登记。移动规则文件后，请从新位置重新添加。
-
-输入 `стали` 等变形词时，Dictol 会在当前词典组里先显示原词命中，再显示能查到释义的词头，例如 `сталь` 和 `стать`。主窗口和划词弹窗均支持。用户可自行导入多语种规则与释义词典。[LibreOffice 多语种规则](https://github.com/LibreOffice/dictionaries)
-
-本功能使用 Hunspell 1.7.6，按 MPL 1.1 选项分发其库。[Hunspell 许可与源码来源](native/hunspell/licenses/NOTICE.md)
-
-查词行为参考 GoldenDict-ng。Dictol 的接入代码独立实现。GoldenDict-ng 采用 GNU GPL v3 或更新版本。[GoldenDict-ng 上游声明](https://github.com/xiaoyifang/goldendict-ng/blob/ff67dcb361ce48c8811eff41bb8a019ab24b6195/README.md#license) · [许可副本](docs/licenses/goldendict-ng/LICENSE.txt)
-
-## 技术栈
-
-| 层       | 技术                                                                                   |
-| -------- | -------------------------------------------------------------------------------------- |
-| 桌面框架 | Electron 44 + electron-vite 5                                                          |
-| 前端     | React 19、TypeScript、Tailwind CSS 4、shadcn/ui、React Router、TanStack Query、Zustand |
-| 词典解析 | Rust `native/mdict`（v1/v2/v3），经 NAPI-RS 封装为 `@dictol/mdict-native`              |
-| 本地存储 | SQLite（better-sqlite3）+ Drizzle ORM                                                  |
-| 打包     | electron-builder（macOS / Windows）                                            |
-
-## 开发
-
-```bash
-nvm use            # Node 24+
-npm install
-npm run hunspell:build  # 在开发环境中启用 Hunspell
-npm run dev        # 启动开发模式（使用已构建的 .node 文件）
-npm run typecheck       # TypeScript 类型检查（node + web）
-npm run lint            # ESLint
-npm run native:build    # 编译当前平台的项目原生模块
-npm run build           # 类型检查 + electron-vite 构建
-npm run build:mac       # 打包 macOS
-npm run build:win       # 打包 Windows
-```
-
-完整构建、分步打包和签名说明见[构建文档](docs/building.md)。
-
-## 未来开发计划
-
-- [x] 整合 TTS 服务商
-- [x] 改善 OCR 识别效果
-- [x] 提供局域网 Web 服务共享
-- [x] 支持 Hunspell
-- [ ] web 服务支持AI对话，在线词典链接
-- [ ] 支持 codex cli作为翻译 provider
-- [ ] 生词卡浏览, 用于复习生词本（包含笔记和摘抄例句）
-- [ ] 简繁通查(目前倾向于goldendict-ng的Opencc方案)
-- [ ] 支持 starDict，为支持多格式铺路
-- [ ] 适配词典深色模式
-- [ ] 整合 OCR 服务商
-- [ ] 新的索引格式
-- [ ] 管理 AI 服务商与 Prompt
-
-## 捐赠
-
-如果 Dictol 对你有帮助，欢迎通过支付宝支持项目。
-
-<table>
-  <tr>
-    <th align="center">Alipay</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/alipay.png" width="240" alt="支付宝收款二维码" /></td>
-  </tr>
-</table>
-
-## 官网
-
-静态首页位于 `website/`，不依赖客户端构建。运行 `python3 -m http.server 8080 --bind 127.0.0.1 --directory website` 后打开 [本地预览](http://127.0.0.1:8080/)。图标使用同源 SVG，请通过 HTTP 预览。
-
-首次发布时，在仓库 Settings → Pages → Build and deployment 中选择 GitHub Actions。推送 `website/` 或 `.github/workflows/pages.yml` 的改动至 `main` 后自动发布，也可在 Actions 中选择 Dictol website，从 `main` 手动运行。下载按钮指向最新正式版，更新客户端无需重建官网。
+- **代码协议**：本项目采用 **GNU Affero General Public License v3.0（`AGPL-3.0-only`）** 开源，完整条款见 [LICENSE](LICENSE)。你可以自由修改与再分发，但对外分发或修改后对外提供网络服务时，必须依照 AGPL-3.0 公开完整对应源代码。
+- **品牌与更名要求**：依据 AGPL-3.0 第 7(c)、7(e) 条，协议不授予 `Dictol` 名称、图标及相关品牌标识的使用权。任何公开分发的修改版或第三方构建版**必须更换名称与图标**并标明来源，详见 [TRADEMARK.md](TRADEMARK.md)。

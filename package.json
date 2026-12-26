@@ -4,6 +4,7 @@
   "description": "A desktop dictionary reader for MDX and MDD dictionaries",
   "main": "./out/main/index.js",
   "author": "Alan Mann",
+  "license": "AGPL-3.0-only",
   "private": true,
   "engines": {
     "node": ">=24.0.0"

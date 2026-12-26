@@ -3,7 +3,7 @@ name = "dictol-mdict"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-license = "MIT"
+license = "AGPL-3.0-only"
 description = "Memory-mapped MDict v1/v2/v3 MDX and MDD reader"
 repository = "https://github.com/manxingxing/Dictol"
 
